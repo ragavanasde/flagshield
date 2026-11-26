@@ -2,12 +2,11 @@
 
 **Test Before You Toggle.**
 
-FlagShield is an open-source tool for detecting dangerous feature-flag combinations and application regressions before production releases. It integrates with self-hosted Flagsmith OSS while treating flag configuration as read-only.
+FlagShield is an open-source tool for detecting dangerous feature-flag combinations and application regressions before production releases. It integrates with self-hosted Flagsmith OSS and confines temporary mutations to a verified Sandbox.
 
 ## Project status
 
-Milestone M3 provides verified Sandbox reads plus temporary Boolean
-configurations with automatic restoration.
+Milestone M4 adds a realistic checkout demo backed by live Flagsmith evaluation.
 
 ### Implemented
 
@@ -25,6 +24,12 @@ configurations with automatic restoration.
 - Evaluated configuration verification before test code runs
 - Automatic restoration after success, exceptions, partial updates, and cancellation
 - A process-local exclusive execution guard and restoration outcome reporting
+- Independent checkout demo API on port `8082`
+- Per-request Flagsmith SDK evaluation using only the environment key
+- Integer currency calculations with explicit rounding behavior
+- An intentional, documented checkout-v2 and smart-discount interaction defect
+- Exhaustive tests for all eight Boolean flag combinations
+- Real checkout integration tests using M3 automatic Sandbox restoration
 
 FlagShield performs reads and narrowly scoped `PATCH` requests that contain only
 an `enabled` Boolean. Production and any environment name other than exactly
@@ -33,13 +38,12 @@ an `enabled` Boolean. Production and any environment name other than exactly
 ### Planned (not yet implemented)
 
 - Feature-flag combination generation and validation
-- Demo application on port `8082`
 - React, TypeScript, Vite, and Material UI frontend on port `5173`
 - Regression execution and reporting workflows
 - Database persistence
 
-No public mutation endpoint, combination engine, frontend, demo application, or
-database is included yet.
+No public mutation endpoint, combination engine, frontend, or database is
+included yet.
 
 ## Structure
 
@@ -60,6 +64,15 @@ flagshield/
 |   |   |-- test_sandbox.py
 |   |   `-- test_health.py
 |   `-- requirements.txt
+|-- demo/
+|   |-- __init__.py
+|   |-- app.py
+|   |-- checkout.py
+|   |-- flagsmith.py
+|   `-- tests/
+|       |-- integration/
+|       |   `-- test_checkout_live.py
+|       `-- test_app.py
 |-- .env.example
 |-- .gitignore
 |-- LICENSE
@@ -73,13 +86,17 @@ follow redirects, never includes credentials in returned errors, and verifies
 Sandbox identity and feature-state ownership before every write. Mutation is an
 internal API only; it is not exposed through FastAPI.
 
+The demo is an independent FastAPI application. It uses only
+`FLAGSMITH_BASE_URL` and `FLAGSMITH_ENVIRONMENT_KEY`, evaluates flags for every
+checkout request, and never uses the Management API.
+
 ## Ports
 
 | Component | Port | Status |
 | --- | ---: | --- |
 | Flagsmith OSS | `8000` | External |
 | FlagShield backend | `8080` | Implemented |
-| Demo application | `8082` | Planned |
+| Demo application | `8082` | Implemented |
 | Frontend | `5173` | Planned |
 
 ## Installation
@@ -109,7 +126,7 @@ The backend loads the repository-root `.env` file using `python-dotenv`.
 | `FLAGSMITH_PROJECT_ID` | Numeric project identifier |
 | `FLAGSMITH_SANDBOX_NAME` | Must be exactly `Sandbox` |
 | `FLAGSMITH_ENVIRONMENT_KEY` | Sandbox environment key for the Flags API |
-| `FLAGSMITH_MANAGEMENT_API_KEY` | Management API token with read access |
+| `FLAGSMITH_MANAGEMENT_API_KEY` | Management API token with read access and `UPDATE_FEATURE_STATE` for guarded Sandbox mutation |
 
 The Management API uses `Authorization: Api-Key <token>`. The Flags API uses `X-Environment-Key`. Credentials are never returned by FlagShield.
 
@@ -120,6 +137,14 @@ python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8080
 ```
 
 Interactive API documentation is available at `http://127.0.0.1:8080/docs`.
+
+## Run the checkout demo
+
+```cmd
+python -m uvicorn demo.app:app --host 127.0.0.1 --port 8082
+```
+
+Demo API documentation is available at `http://127.0.0.1:8082/docs`.
 
 ## API
 
@@ -143,6 +168,32 @@ curl http://127.0.0.1:8080/api/flagsmith/flags
 
 The flags response includes feature ID, feature UUID when available, feature-state ID, name, and enabled state. It does not include credentials or raw upstream error bodies.
 
+## Checkout demo API
+
+Health check:
+
+```cmd
+curl http://127.0.0.1:8082/health
+```
+
+Checkout request:
+
+```cmd
+curl -X POST http://127.0.0.1:8082/checkout -H "Content-Type: application/json" -d "{\"subtotal\":1000}"
+```
+
+`subtotal` is a positive integer in minor currency units. The 10% smart
+discount is calculated with integer floor division, so a fractional minor unit
+is rounded down. Express delivery adds 100 units.
+
+### Intentional demonstration defect
+
+The pricing component applies the smart discount. The redesigned checkout-v2
+component accidentally applies that discount again. Therefore, enabling
+`checkout_v2` and `smart_discount` together subtracts 20% while each feature
+works correctly on its own. The endpoint intentionally returns the incorrect
+calculation with HTTP 200 so FlagShield can detect a genuine regression.
+
 ## Tests
 
 Run the mocked test suite:
@@ -163,6 +214,13 @@ Run the explicitly opt-in real Sandbox mutation/restoration test:
 ```cmd
 set RUN_FLAGSMITH_MUTATION_INTEGRATION=1
 python -m pytest backend\tests\integration\test_flagsmith_mutation_live.py -q
+```
+
+Run the real checkout demo configurations through Flagsmith and M3 restoration:
+
+```cmd
+set RUN_DEMO_INTEGRATION=1
+python -m pytest demo\tests\integration\test_checkout_live.py -q -s
 ```
 
 Live tests are skipped during the default suite. The mutation test temporarily

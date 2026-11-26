@@ -1,0 +1,1 @@
+"""FlagShield checkout demonstration application."""
