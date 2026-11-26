@@ -1,4 +1,4 @@
-"""Read-only HTTP integration with Flagsmith OSS."""
+"""HTTP integration with Flagsmith OSS and guarded Sandbox primitives."""
 
 from __future__ import annotations
 
@@ -32,6 +32,26 @@ class EnvironmentVerificationError(FlagsmithError):
     """Raised when the configured environment is not the expected Sandbox."""
 
 
+class FlagsmithPermissionError(FlagsmithError):
+    """Raised when management credentials lack mutation permission."""
+
+
+class UnknownFeatureError(FlagsmithError):
+    """Raised when a selected feature does not exist in the configured project."""
+
+
+class UnsupportedFeatureError(FlagsmithError):
+    """Raised when a selected feature cannot be safely mutated as a Boolean."""
+
+
+class FeatureStateResolutionError(FlagsmithError):
+    """Raised when a unique Sandbox environment feature state cannot be resolved."""
+
+
+class EvaluationVerificationError(FlagsmithError):
+    """Raised when evaluated flags do not match the expected configuration."""
+
+
 @dataclass(frozen=True, slots=True)
 class VerifiedEnvironment:
     id: int
@@ -51,8 +71,27 @@ class NormalizedFlag:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class FlagStateSnapshot:
+    """Original state and identifiers for one Sandbox Boolean feature."""
+
+    feature_id: int
+    feature_uuid: str | None
+    feature_state_id: int
+    name: str
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxSnapshot:
+    """Verified environment identity and selected original feature states."""
+
+    environment: VerifiedEnvironment
+    flags: tuple[FlagStateSnapshot, ...]
+
+
 class FlagsmithClient:
-    """Small GET-only client for the management and Flags APIs."""
+    """Client for reads and tightly guarded Sandbox feature-state updates."""
 
     _MAX_PAGES = 1_000
 
@@ -211,6 +250,207 @@ class FlagsmithClient:
         normalized.sort(key=lambda item: item.name)
         return [flag.to_dict() for flag in normalized]
 
+    async def capture_boolean_snapshot(
+        self, feature_names: tuple[str, ...]
+    ) -> SandboxSnapshot:
+        """Resolve and capture unique environment-level Boolean feature states."""
+        if not feature_names or len(set(feature_names)) != len(feature_names):
+            raise FeatureStateResolutionError(
+                "Selected feature names must be non-empty and unique."
+            )
+        if any(not isinstance(name, str) or not name for name in feature_names):
+            raise FeatureStateResolutionError(
+                "Selected feature names must be non-empty strings."
+            )
+
+        environment = await self.verify_environment()
+        features = await self._list_project_features()
+        states = await self._list_environment_feature_states()
+
+        features_by_name: dict[str, Mapping[str, Any]] = {}
+        duplicate_names: set[str] = set()
+        for raw_feature in features:
+            feature = self._mapping(raw_feature)
+            name = feature.get("name")
+            if not isinstance(name, str) or not name:
+                raise FlagsmithInvalidResponseError(
+                    "Flagsmith returned invalid feature data."
+                )
+            if name in features_by_name:
+                duplicate_names.add(name)
+            features_by_name[name] = feature
+
+        snapshots: list[FlagStateSnapshot] = []
+        for name in feature_names:
+            if name in duplicate_names:
+                raise FeatureStateResolutionError(
+                    f"Feature '{name}' has an ambiguous project mapping."
+                )
+            feature = features_by_name.get(name)
+            if feature is None:
+                raise UnknownFeatureError(f"Unknown feature '{name}'.")
+            if feature.get("type") != "STANDARD" or feature.get("is_archived") is True:
+                raise UnsupportedFeatureError(
+                    f"Feature '{name}' is not a mutable standard Boolean feature."
+                )
+
+            feature_id = self._integer(feature.get("id"))
+            feature_project = feature.get("project")
+            if feature_project is not None and self._integer(feature_project) != environment.project_id:
+                raise EnvironmentVerificationError(
+                    "A selected feature does not belong to the verified project."
+                )
+
+            matching_states: list[Mapping[str, Any]] = []
+            wrong_environment = False
+            for raw_state in states:
+                state = self._mapping(raw_state)
+                if state.get("feature") != feature_id:
+                    continue
+                if state.get("environment") != environment.id:
+                    wrong_environment = True
+                    continue
+                if state.get("identity") is not None or state.get("feature_segment") is not None:
+                    continue
+                matching_states.append(state)
+
+            if wrong_environment and not matching_states:
+                raise EnvironmentVerificationError(
+                    "A selected feature state does not belong to the verified Sandbox."
+                )
+            if len(matching_states) != 1:
+                raise FeatureStateResolutionError(
+                    f"Feature '{name}' does not have one unique Sandbox environment state."
+                )
+
+            state = matching_states[0]
+            enabled = state.get("enabled")
+            if not isinstance(enabled, bool):
+                raise FlagsmithInvalidResponseError(
+                    "Flagsmith returned an invalid Boolean feature state."
+                )
+            feature_uuid = feature.get("uuid")
+            if feature_uuid is not None and not isinstance(feature_uuid, str):
+                raise FlagsmithInvalidResponseError(
+                    "Flagsmith returned an invalid feature identifier."
+                )
+            snapshots.append(
+                FlagStateSnapshot(
+                    feature_id=feature_id,
+                    feature_uuid=feature_uuid,
+                    feature_state_id=self._integer(state.get("id")),
+                    name=name,
+                    enabled=enabled,
+                )
+            )
+
+        snapshot = SandboxSnapshot(environment, tuple(snapshots))
+        await self.verify_boolean_configuration(
+            {flag.name: flag.enabled for flag in snapshot.flags},
+            expected_environment=environment,
+        )
+        return snapshot
+
+    async def set_snapshot_flag_enabled(
+        self,
+        environment: VerifiedEnvironment,
+        flag: FlagStateSnapshot,
+        enabled: bool,
+    ) -> bool:
+        """Update one verified environment state, returning whether a write occurred."""
+        if not isinstance(enabled, bool):
+            raise TypeError("The requested enabled state must be Boolean.")
+        current_environment = await self.verify_environment()
+        if current_environment != environment:
+            raise EnvironmentVerificationError(
+                "The verified Sandbox identity changed before mutation."
+            )
+
+        encoded_key = quote(self.settings.environment_key, safe="")
+        path = (
+            f"environments/{encoded_key}/featurestates/"
+            f"{flag.feature_state_id}/"
+        )
+        current = self._mapping(
+            await self._get_json(path, headers=self._management_headers)
+        )
+        if (
+            self._integer(current.get("id")) != flag.feature_state_id
+            or self._integer(current.get("feature")) != flag.feature_id
+            or self._integer(current.get("environment")) != environment.id
+            or current.get("identity") is not None
+            or current.get("feature_segment") is not None
+        ):
+            raise EnvironmentVerificationError(
+                "The target feature state is not owned by the verified Sandbox."
+            )
+        current_enabled = current.get("enabled")
+        if not isinstance(current_enabled, bool):
+            raise FlagsmithInvalidResponseError(
+                "Flagsmith returned an invalid Boolean feature state."
+            )
+        if current_enabled is enabled:
+            return False
+
+        updated = self._mapping(
+            await self._request_json(
+                "PATCH",
+                path,
+                headers=self._management_headers,
+                json_body={"enabled": enabled},
+                permission_sensitive=True,
+            )
+        )
+        if (
+            self._integer(updated.get("feature")) != flag.feature_id
+            or updated.get("enabled") is not enabled
+        ):
+            raise FlagsmithInvalidResponseError(
+                "Flagsmith returned an invalid feature-state update response."
+            )
+        return True
+
+    async def verify_boolean_configuration(
+        self,
+        expected: Mapping[str, bool],
+        *,
+        expected_environment: VerifiedEnvironment,
+    ) -> None:
+        """Verify selected states using a fresh evaluated Flags API response."""
+        environment = await self.verify_environment()
+        if environment != expected_environment:
+            raise EnvironmentVerificationError(
+                "The verified Sandbox identity changed during evaluation."
+            )
+        evaluated = await self._get_evaluated_flags()
+        evaluated_by_name: dict[str, bool] = {}
+        for raw_flag in evaluated:
+            flag = self._mapping(raw_flag)
+            feature = self._mapping(flag.get("feature"))
+            if feature.get("type") != "STANDARD":
+                continue
+            name = feature.get("name")
+            enabled = flag.get("enabled")
+            if not isinstance(name, str) or not isinstance(enabled, bool):
+                raise EvaluationVerificationError(
+                    "Flagsmith returned invalid evaluated Boolean flag data."
+                )
+            if name in evaluated_by_name:
+                raise EvaluationVerificationError(
+                    f"Evaluated feature '{name}' is ambiguous."
+                )
+            evaluated_by_name[name] = enabled
+
+        mismatches = [
+            name
+            for name, enabled in expected.items()
+            if evaluated_by_name.get(name) is not enabled
+        ]
+        if mismatches:
+            raise EvaluationVerificationError(
+                "Evaluated configuration mismatch for: " + ", ".join(sorted(mismatches))
+            )
+
     async def _list_project_features(self) -> list[Any]:
         project_id = self.settings.project_id
         return await self._get_paginated(
@@ -273,8 +513,28 @@ class FlagsmithClient:
         headers: Mapping[str, str],
         params: Mapping[str, str | int] | None = None,
     ) -> Any:
+        return await self._request_json(
+            "GET", path, headers=headers, params=params
+        )
+
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: Mapping[str, str],
+        params: Mapping[str, str | int] | None = None,
+        json_body: Mapping[str, Any] | None = None,
+        permission_sensitive: bool = False,
+    ) -> Any:
         try:
-            response = await self._http.get(path, headers=headers, params=params)
+            response = await self._http.request(
+                method,
+                path,
+                headers=headers,
+                params=params,
+                json=json_body,
+            )
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             raise FlagsmithUnavailableError(
                 "The Flagsmith service is unavailable."
@@ -284,6 +544,10 @@ class FlagsmithClient:
                 "The Flagsmith request could not be completed."
             ) from exc
 
+        if response.status_code == 403 and permission_sensitive:
+            raise FlagsmithPermissionError(
+                "Flagsmith denied UPDATE_FEATURE_STATE permission."
+            )
         if response.status_code in {401, 403}:
             raise FlagsmithAuthenticationError(
                 "Flagsmith rejected the configured credentials."

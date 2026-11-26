@@ -6,7 +6,8 @@ FlagShield is an open-source tool for detecting dangerous feature-flag combinati
 
 ## Project status
 
-Phase 4 provides a real, read-only Flagsmith API integration.
+Milestone M3 provides verified Sandbox reads plus temporary Boolean
+configurations with automatic restoration.
 
 ### Implemented
 
@@ -19,19 +20,26 @@ Phase 4 provides a real, read-only Flagsmith API integration.
 - Evaluated standard/Boolean flag retrieval and normalized responses
 - Sanitized handling for authentication, connectivity, response, and environment-verification failures
 - Mocked automated tests and an opt-in local integration test
+- Typed snapshots with dynamic environment-level feature-state resolution
+- PATCH-only Boolean updates scoped to the verified Sandbox
+- Evaluated configuration verification before test code runs
+- Automatic restoration after success, exceptions, partial updates, and cancellation
+- A process-local exclusive execution guard and restoration outcome reporting
 
-All Flagsmith requests made by FlagShield are `GET` requests. Production and any environment name other than exactly `Sandbox` are rejected before a request is made.
+FlagShield performs reads and narrowly scoped `PATCH` requests that contain only
+an `enabled` Boolean. Production and any environment name other than exactly
+`Sandbox` are rejected before mutation.
 
 ### Planned (not yet implemented)
 
 - Feature-flag combination generation and validation
-- Feature-state mutation in an isolated testing workflow
 - Demo application on port `8082`
 - React, TypeScript, Vite, and Material UI frontend on port `5173`
 - Regression execution and reporting workflows
 - Database persistence
 
-No combination engine, flag mutation, frontend, demo application, or database is included yet.
+No public mutation endpoint, combination engine, frontend, demo application, or
+database is included yet.
 
 ## Structure
 
@@ -42,11 +50,14 @@ flagshield/
 |   |   |-- __init__.py
 |   |   |-- config.py
 |   |   |-- flagsmith.py
+|   |   |-- sandbox.py
 |   |   `-- main.py
 |   |-- tests/
 |   |   |-- integration/
-|   |   |   `-- test_flagsmith_live.py
+|   |   |   |-- test_flagsmith_live.py
+|   |   |   `-- test_flagsmith_mutation_live.py
 |   |   |-- test_flagsmith.py
+|   |   |-- test_sandbox.py
 |   |   `-- test_health.py
 |   `-- requirements.txt
 |-- .env.example
@@ -56,7 +67,11 @@ flagshield/
 `-- README.md
 ```
 
-The backend separates configuration validation, Flagsmith communication, and HTTP route handling without adding a broader service abstraction. The client does not follow redirects, never includes credentials in returned errors, and verifies Sandbox identity before returning flags.
+The backend separates configuration validation, Flagsmith communication,
+temporary Sandbox orchestration, and HTTP route handling. The client does not
+follow redirects, never includes credentials in returned errors, and verifies
+Sandbox identity and feature-state ownership before every write. Mutation is an
+internal API only; it is not exposed through FastAPI.
 
 ## Ports
 
@@ -143,15 +158,31 @@ set RUN_FLAGSMITH_INTEGRATION=1
 python -m pytest backend\tests\integration\test_flagsmith_live.py -q
 ```
 
-The live test is skipped during the default suite so contributors do not need a local Flagsmith instance. It performs only verified `GET` requests.
+Run the explicitly opt-in real Sandbox mutation/restoration test:
+
+```cmd
+set RUN_FLAGSMITH_MUTATION_INTEGRATION=1
+python -m pytest backend\tests\integration\test_flagsmith_mutation_live.py -q
+```
+
+Live tests are skipped during the default suite. The mutation test temporarily
+toggles only `checkout_v2` in the verified Sandbox, verifies evaluation, and
+restores its original state, including after an intentional exception.
+
+Temporary configuration uses an exclusive process-level guard. This does not
+protect against external writers or separate worker processes, does not provide
+database-style atomicity, and cannot guarantee restoration after process
+termination.
 
 ## Safety boundaries
 
 - Never hardcode, print, log, or commit credentials.
 - Use only API paths verified against the installed Flagsmith OpenAPI schema.
 - Reject Production and fail closed when Sandbox identity cannot be verified.
-- Do not send `POST`, `PUT`, `PATCH`, or `DELETE` requests to Flagsmith.
-- Do not mutate feature states until a later isolated-testing phase is explicitly implemented.
+- Send feature-state `PATCH` requests only through the guarded Sandbox context.
+- PATCH only the selected feature's `enabled` field, preserving values and metadata.
+- Always verify temporary and restored state through the evaluated Flags API.
+- Never expose a general-purpose public mutation endpoint.
 
 ## License
 
