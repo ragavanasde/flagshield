@@ -6,7 +6,9 @@ FlagShield is an open-source tool for detecting dangerous feature-flag combinati
 
 ## Project status
 
-Milestone M6 adds evidence-based release recommendations, generic flag-interaction analysis, and exportable reports.
+Milestone M7 adds a responsive React dashboard for configuring, running, and
+reviewing real FlagShield analyses without weakening the existing Sandbox safety
+boundaries.
 
 ### Implemented
 
@@ -41,6 +43,12 @@ Milestone M6 adds evidence-based release recommendations, generic flag-interacti
 - Generic single-flag and pairwise interaction ranking from measured evidence
 - Structured risk reports with coverage, failure rates, assertion differences, and limitations
 - Report summary, detail, and downloadable JSON APIs backed by the bounded run registry
+- React, TypeScript, Vite, and Material UI dashboard on port `5173`
+- Live backend and Flagsmith connection verification with dynamic flag discovery
+- Exhaustive run submission and non-overlapping progress polling
+- Configuration evidence, interaction analysis, restoration, and release-decision views
+- Session report history and direct JSON report export
+- Responsive, keyboard-accessible loading, empty, failure, and active-run states
 
 FlagShield performs reads and narrowly scoped `PATCH` requests that contain only
 an `enabled` Boolean. Production and any environment name other than exactly
@@ -48,11 +56,10 @@ an `enabled` Boolean. Production and any environment name other than exactly
 
 ### Planned (not yet implemented)
 
-- React, TypeScript, Vite, and Material UI frontend on port `5173`
 - Persistent reporting and historical comparison workflows
 - Database persistence
 
-No public mutation endpoint, frontend, persistent task queue, or database is included yet.
+No public mutation endpoint, persistent task queue, or database is included yet.
 
 ## Structure
 
@@ -92,6 +99,19 @@ flagshield/
 |       |-- integration/
 |       |   `-- test_checkout_live.py
 |       `-- test_app.py
+|-- frontend/
+|   |-- src/
+|   |   |-- components/
+|   |   |-- api.ts
+|   |   |-- App.tsx
+|   |   |-- formatters.ts
+|   |   |-- main.tsx
+|   |   |-- theme.ts
+|   |   `-- types.ts
+|   |-- index.html
+|   |-- package.json
+|   |-- tsconfig.json
+|   `-- vite.config.js
 |-- .env.example
 |-- .gitignore
 |-- LICENSE
@@ -124,6 +144,12 @@ recommendation even when application regressions were also observed. A `PASS`
 is a scoped recommendation, never a guarantee of universal production safety.
 Suspected interactions are observed associations rather than claims of causation.
 
+The M7 frontend contains no credentials and never calls Flagsmith directly. It
+uses the backend's verified APIs, treats flag checkboxes as test-coverage
+selection only, polls one active run without overlapping requests, and displays
+only measured report evidence. Report history remains process-local because the
+backend registry is intentionally in memory.
+
 ## Ports
 
 | Component | Port | Status |
@@ -131,7 +157,7 @@ Suspected interactions are observed associations rather than claims of causation
 | Flagsmith OSS | `8000` | External |
 | FlagShield backend | `8080` | Implemented |
 | Demo application | `8082` | Implemented |
-| Frontend | `5173` | Planned |
+| Frontend | `5173` | Implemented |
 
 ## Installation
 
@@ -140,6 +166,8 @@ From Windows Command Prompt in the repository root:
 ```cmd
 .venv\Scripts\activate
 python -m pip install -r backend\requirements.txt
+cd frontend
+npm install
 ```
 
 If `.env` does not already exist, create it from the placeholder file:
@@ -179,6 +207,19 @@ python -m uvicorn demo.app:app --host 127.0.0.1 --port 8082
 ```
 
 Demo API documentation is available at `http://127.0.0.1:8082/docs`.
+
+## Run the frontend
+
+In a third Command Prompt from the repository root:
+
+```cmd
+cd frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. The Vite development server proxies the backend
+API to `http://127.0.0.1:8080`; the checkout demo must also be running on port
+`8082` before starting a real analysis.
 
 ## API
 
@@ -268,6 +309,15 @@ Run the mocked test suite:
 
 ```cmd
 python -m pytest -q
+```
+
+Run the frontend type check, unit tests, and production build:
+
+```cmd
+cd frontend
+npm run typecheck
+npm test
+npm run build
 ```
 
 Run the explicit read-only integration test against the configured local server:
