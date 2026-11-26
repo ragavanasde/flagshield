@@ -60,6 +60,10 @@ class RunRegistry:
     def get(self, run_id: str) -> TestRun | None:
         return self._runs.get(run_id)
 
+    def list_runs(self) -> tuple[TestRun, ...]:
+        """Return newest runs first without exposing mutable registry internals."""
+        return tuple(reversed(self._runs.values()))
+
     async def shutdown(self) -> None:
         task = self._active_task
         if task is not None and not task.done():

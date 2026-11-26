@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 
 import pytest
@@ -11,6 +12,7 @@ from backend.app.checkout_profile import CHECKOUT_PROFILE
 from backend.app.config import FlagsmithSettings
 from backend.app.engine import CombinationTestEngine, create_test_run
 from backend.app.flagsmith import FlagsmithClient, FlagsmithError, SandboxSnapshot
+from backend.app.reports import build_risk_report, export_risk_report_json
 
 FEATURE_NAMES = ("checkout_v2", "smart_discount", "express_delivery")
 
@@ -103,6 +105,34 @@ def test_real_exhaustive_checkout_run_and_restoration() -> None:
                 assert run.errored_count == 0
                 assert run.untested_count == 0
                 assert run.restoration.verified is True
+
+                report = build_risk_report(run)
+                report_data = report.to_dict()
+                assert report.release_recommendation.decision == "BLOCK"
+                assert report_data["counts"] == {
+                    "planned": 8,
+                    "executed": 8,
+                    "passed": 6,
+                    "failed": 2,
+                    "errored": 0,
+                    "untested": 0,
+                }
+                assert report_data["restoration"]["verified"] is True
+                top_interaction = report.suspected_flag_interactions[0]
+                assert top_interaction.conditions == {
+                    "checkout_v2": True,
+                    "smart_discount": True,
+                }
+                assert top_interaction.matching_failures == 2
+                assert top_interaction.matching_passes == 0
+                assert json.loads(export_risk_report_json(run)) == report_data
+                print(
+                    "risk_report="
+                    f"recommendation={report.release_recommendation.decision} "
+                    f"top_interaction={top_interaction.conditions} "
+                    f"matching_failures={top_interaction.matching_failures} "
+                    f"matching_passes={top_interaction.matching_passes}"
+                )
 
                 failed = []
                 for item in run.configurations:

@@ -1,11 +1,12 @@
 """FastAPI entry point for the FlagShield backend."""
 
+import re
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.config import ConfigurationError
@@ -20,6 +21,7 @@ from backend.app.flagsmith import (
 )
 from backend.app.engine import FlagSelectionError
 from backend.app.runs import ConcurrentRunError, RunRegistry
+from backend.app.reports import build_risk_report, export_risk_report_json
 
 
 run_registry = RunRegistry()
@@ -35,7 +37,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="FlagShield API",
     description="Test Before You Toggle.",
-    version="0.5.0",
+    version="0.6.0",
     lifespan=lifespan,
 )
 
@@ -166,3 +168,40 @@ async def get_test_run(
     if run is None:
         raise HTTPException(status_code=404, detail="Test run not found.")
     return run.to_dict()
+
+
+@app.get("/api/reports", tags=["reports"])
+async def list_reports(registry: RunRegistryDependency) -> dict[str, object]:
+    reports = [build_risk_report(run).summary_dict() for run in registry.list_runs()]
+    return {"count": len(reports), "reports": reports}
+
+
+@app.get("/api/reports/{run_id}", tags=["reports"])
+async def get_report(
+    run_id: str,
+    registry: RunRegistryDependency,
+) -> dict[str, object]:
+    run = registry.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return build_risk_report(run).to_dict()
+
+
+@app.get("/api/reports/{run_id}/export", tags=["reports"])
+async def export_report(
+    run_id: str,
+    registry: RunRegistryDependency,
+) -> Response:
+    run = registry.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    safe_run_id = re.sub(r"[^A-Za-z0-9_-]", "-", run.run_id)
+    return Response(
+        content=export_risk_report_json(run),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="flagshield-report-{safe_run_id}.json"'
+            )
+        },
+    )

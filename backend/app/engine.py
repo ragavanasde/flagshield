@@ -121,6 +121,7 @@ class TestRun:
     status: OverallStatus = "pending"
     started_at: str | None = None
     completed_at: str | None = None
+    verified_environment: dict[str, int | str] | None = None
     restoration: RestorationStatus = field(default_factory=RestorationStatus)
     failure_reason: str | None = None
 
@@ -151,6 +152,7 @@ class TestRun:
             "status": self.status,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
+            "verified_environment": self.verified_environment,
             "selected_flags": self.selected_flags,
             "planned_configuration_count": self.planned_configuration_count,
             "executed_configuration_count": self.executed_configuration_count,
@@ -233,6 +235,12 @@ class CombinationTestEngine:
                 async with sandbox_execution_session(
                     self.flagsmith, tuple(run.selected_flags)
                 ) as session:
+                    environment = session.snapshot.environment
+                    run.verified_environment = {
+                        "id": environment.id,
+                        "name": environment.name,
+                        "project_id": environment.project_id,
+                    }
                     try:
                         async with asyncio.timeout(self.execution_timeout_seconds):
                             for active_index, result in enumerate(run.configurations):

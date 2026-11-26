@@ -6,7 +6,7 @@ FlagShield is an open-source tool for detecting dangerous feature-flag combinati
 
 ## Project status
 
-Milestone M5 adds a reusable exhaustive Boolean feature-flag combination engine.
+Milestone M6 adds evidence-based release recommendations, generic flag-interaction analysis, and exportable reports.
 
 ### Implemented
 
@@ -37,6 +37,10 @@ Milestone M5 adds a reusable exhaustive Boolean feature-flag combination engine.
 - Structured per-configuration results, progress counts, timings, and restoration status
 - Bounded in-process task registry with polling and concurrent-run rejection
 - Opt-in real eight-configuration M5 test against Flagsmith and demo port `8082`
+- Deterministic PASS, BLOCK, INCONCLUSIVE, and PENDING release recommendations
+- Generic single-flag and pairwise interaction ranking from measured evidence
+- Structured risk reports with coverage, failure rates, assertion differences, and limitations
+- Report summary, detail, and downloadable JSON APIs backed by the bounded run registry
 
 FlagShield performs reads and narrowly scoped `PATCH` requests that contain only
 an `enabled` Boolean. Production and any environment name other than exactly
@@ -45,7 +49,7 @@ an `enabled` Boolean. Production and any environment name other than exactly
 ### Planned (not yet implemented)
 
 - React, TypeScript, Vite, and Material UI frontend on port `5173`
-- Persistent and advanced reporting workflows
+- Persistent reporting and historical comparison workflows
 - Database persistence
 
 No public mutation endpoint, frontend, persistent task queue, or database is included yet.
@@ -62,6 +66,7 @@ flagshield/
 |   |   |-- engine.py
 |   |   |-- flagsmith.py
 |   |   |-- profiles.py
+|   |   |-- reports.py
 |   |   |-- runs.py
 |   |   |-- sandbox.py
 |   |   `-- main.py
@@ -72,6 +77,7 @@ flagshield/
 |   |   |   `-- test_flagsmith_mutation_live.py
 |   |   |-- test_engine.py
 |   |   |-- test_flagsmith.py
+|   |   |-- test_reports.py
 |   |   |-- test_runs.py
 |   |   |-- test_sandbox.py
 |   |   |-- test_test_api.py
@@ -111,6 +117,12 @@ connectivity failures, timeouts, and redirects stop the run. The execution
 phase has a 90-second deadline within a 120-second budget, reserving 30 seconds
 for restoration attempts. Individual application requests time out after 12
 seconds, allowing the demo's bounded 10-second Flagsmith evaluation to finish.
+
+M6 analyzes only recorded evidence. Infrastructure errors, incomplete execution,
+inconsistent evidence, and unverified restoration produce an `INCONCLUSIVE`
+recommendation even when application regressions were also observed. A `PASS`
+is a scoped recommendation, never a guarantee of universal production safety.
+Suspected interactions are observed associations rather than claims of causation.
 
 ## Ports
 
@@ -207,6 +219,22 @@ curl http://127.0.0.1:8080/api/tests/runs/72c1f8a9e5f4bfa9ecb5dca11a8e472
 Replace the example ID with the returned `run_id`. A second active run receives
 HTTP 409 and an unknown run ID receives HTTP 404. Run the backend with exactly
 one Uvicorn worker: the guard and bounded 50-run registry are process-local.
+
+List report summaries and retrieve a complete report:
+
+```cmd
+curl http://127.0.0.1:8080/api/reports
+curl http://127.0.0.1:8080/api/reports/72c1f8a9e5f4bfa9ecb5dca11a8e472
+```
+
+Download the complete JSON report:
+
+```cmd
+curl -OJ http://127.0.0.1:8080/api/reports/72c1f8a9e5f4bfa9ecb5dca11a8e472/export
+```
+
+Replace the example ID with the run's actual `run_id`. Unfinished runs return a
+report with a `PENDING` recommendation. Unknown report IDs return HTTP 404.
 
 ## Checkout demo API
 
