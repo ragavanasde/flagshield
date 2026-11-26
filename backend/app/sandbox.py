@@ -68,6 +68,32 @@ class TemporaryConfigurationSession:
     restoration: RestorationReport | None = None
 
 
+@dataclass(slots=True)
+class SandboxExecutionSession:
+    """One guarded Sandbox snapshot reused across an exhaustive test run."""
+
+    client: FlagsmithClient
+    snapshot: SandboxSnapshot
+    restoration: RestorationReport | None = None
+
+    async def apply(self, configuration: Mapping[str, bool]) -> tuple[str, ...]:
+        """Apply and verify one complete configuration of the selected flags."""
+        requested = _validate_configuration(configuration)
+        selected = {flag.name for flag in self.snapshot.flags}
+        if set(requested) != selected:
+            raise InvalidBooleanConfigurationError(
+                "Each execution configuration must contain exactly the selected flags."
+            )
+        applied = await _apply_configuration(
+            self.client, self.snapshot, requested
+        )
+        await self.client.verify_boolean_configuration(
+            requested,
+            expected_environment=self.snapshot.environment,
+        )
+        return applied
+
+
 class _ProcessExecutionGuard:
     """Cross-event-loop, process-local non-blocking exclusivity guard."""
 
@@ -212,6 +238,37 @@ async def temporary_sandbox_configuration(
                 requested,
                 expected_environment=snapshot.environment,
             )
+            yield session
+        finally:
+            report, cancellation = await _restore_despite_cancellation(
+                client, snapshot
+            )
+            session.restoration = report
+            if not report.succeeded:
+                raise RestorationError(report)
+            if cancellation is not None:
+                raise cancellation
+    finally:
+        _ProcessExecutionGuard.release()
+
+
+@asynccontextmanager
+async def sandbox_execution_session(
+    client: FlagsmithClient,
+    feature_names: tuple[str, ...],
+) -> AsyncIterator[SandboxExecutionSession]:
+    """Hold one guard and one original snapshot across multiple configurations.
+
+    This is the M5 execution primitive. It intentionally reuses the same M3
+    mutation and restoration helpers, while avoiding nested temporary contexts.
+    """
+    _ProcessExecutionGuard.acquire()
+    snapshot: SandboxSnapshot | None = None
+    session: SandboxExecutionSession | None = None
+    try:
+        snapshot = await client.capture_boolean_snapshot(feature_names)
+        session = SandboxExecutionSession(client=client, snapshot=snapshot)
+        try:
             yield session
         finally:
             report, cancellation = await _restore_despite_cancellation(

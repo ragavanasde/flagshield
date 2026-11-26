@@ -6,7 +6,7 @@ FlagShield is an open-source tool for detecting dangerous feature-flag combinati
 
 ## Project status
 
-Milestone M4 adds a realistic checkout demo backed by live Flagsmith evaluation.
+Milestone M5 adds a reusable exhaustive Boolean feature-flag combination engine.
 
 ### Implemented
 
@@ -30,6 +30,13 @@ Milestone M4 adds a realistic checkout demo backed by live Flagsmith evaluation.
 - An intentional, documented checkout-v2 and smart-discount interaction defect
 - Exhaustive tests for all eight Boolean flag combinations
 - Real checkout integration tests using M3 automatic Sandbox restoration
+- Deterministic `itertools.product` generation for one to six selected flags
+- Typed, validated, server-owned application test profiles and assertions
+- Independent correct checkout expectations (never imported from demo logic)
+- One guarded snapshot and sequential Sandbox session for an entire test run
+- Structured per-configuration results, progress counts, timings, and restoration status
+- Bounded in-process task registry with polling and concurrent-run rejection
+- Opt-in real eight-configuration M5 test against Flagsmith and demo port `8082`
 
 FlagShield performs reads and narrowly scoped `PATCH` requests that contain only
 an `enabled` Boolean. Production and any environment name other than exactly
@@ -37,13 +44,11 @@ an `enabled` Boolean. Production and any environment name other than exactly
 
 ### Planned (not yet implemented)
 
-- Feature-flag combination generation and validation
 - React, TypeScript, Vite, and Material UI frontend on port `5173`
-- Regression execution and reporting workflows
+- Persistent and advanced reporting workflows
 - Database persistence
 
-No public mutation endpoint, combination engine, frontend, or database is
-included yet.
+No public mutation endpoint, frontend, persistent task queue, or database is included yet.
 
 ## Structure
 
@@ -53,15 +58,23 @@ flagshield/
 |   |-- app/
 |   |   |-- __init__.py
 |   |   |-- config.py
+|   |   |-- checkout_profile.py
+|   |   |-- engine.py
 |   |   |-- flagsmith.py
+|   |   |-- profiles.py
+|   |   |-- runs.py
 |   |   |-- sandbox.py
 |   |   `-- main.py
 |   |-- tests/
 |   |   |-- integration/
+|   |   |   |-- test_engine_live.py
 |   |   |   |-- test_flagsmith_live.py
 |   |   |   `-- test_flagsmith_mutation_live.py
+|   |   |-- test_engine.py
 |   |   |-- test_flagsmith.py
+|   |   |-- test_runs.py
 |   |   |-- test_sandbox.py
+|   |   |-- test_test_api.py
 |   |   `-- test_health.py
 |   `-- requirements.txt
 |-- demo/
@@ -89,6 +102,15 @@ internal API only; it is not exposed through FastAPI.
 The demo is an independent FastAPI application. It uses only
 `FLAGSMITH_BASE_URL` and `FLAGSMITH_ENVIRONMENT_KEY`, evaluates flags for every
 checkout request, and never uses the Management API.
+
+The M5 engine validates a server-owned profile, verifies Sandbox, acquires the
+existing process guard once, captures one original snapshot, and executes all
+configurations sequentially. Ordinary application assertion failures are
+recorded and testing continues. Flagsmith verification failures, target
+connectivity failures, timeouts, and redirects stop the run. The execution
+phase has a 90-second deadline within a 120-second budget, reserving 30 seconds
+for restoration attempts. Individual application requests time out after 12
+seconds, allowing the demo's bounded 10-second Flagsmith evaluation to finish.
 
 ## Ports
 
@@ -168,6 +190,24 @@ curl http://127.0.0.1:8080/api/flagsmith/flags
 
 The flags response includes feature ID, feature UUID when available, feature-state ID, name, and enabled state. It does not include credentials or raw upstream error bodies.
 
+Start the checkout combination profile:
+
+```cmd
+curl -X POST http://127.0.0.1:8080/api/tests/run -H "Content-Type: application/json" -d "{\"profile\":\"checkout\",\"flags\":[\"checkout_v2\",\"smart_discount\",\"express_delivery\"]}"
+```
+
+The `202 Accepted` response contains a unique `run_id`, status, count fields,
+planned configurations, per-configuration assertions, and restoration state.
+Poll that same record with:
+
+```cmd
+curl http://127.0.0.1:8080/api/tests/runs/72c1f8a9e5f4bfa9ecb5dca11a8e472
+```
+
+Replace the example ID with the returned `run_id`. A second active run receives
+HTTP 409 and an unknown run ID receives HTTP 404. Run the backend with exactly
+one Uvicorn worker: the guard and bounded 50-run registry are process-local.
+
 ## Checkout demo API
 
 Health check:
@@ -221,6 +261,13 @@ Run the real checkout demo configurations through Flagsmith and M3 restoration:
 ```cmd
 set RUN_DEMO_INTEGRATION=1
 python -m pytest demo\tests\integration\test_checkout_live.py -q -s
+```
+
+With the demo server running on port `8082`, run the real exhaustive M5 engine:
+
+```cmd
+set RUN_FLAGSHIELD_ENGINE_INTEGRATION=1
+python -m pytest backend\tests\integration\test_engine_live.py -q -s
 ```
 
 Live tests are skipped during the default suite. The mutation test temporarily

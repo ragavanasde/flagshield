@@ -1,9 +1,12 @@
 """FastAPI entry point for the FlagShield backend."""
 
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.config import ConfigurationError
 from backend.app.flagsmith import (
@@ -15,11 +18,25 @@ from backend.app.flagsmith import (
     FlagsmithUnavailableError,
     flagsmith_client_dependency,
 )
+from backend.app.engine import FlagSelectionError
+from backend.app.runs import ConcurrentRunError, RunRegistry
+
+
+run_registry = RunRegistry()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        await run_registry.shutdown()
 
 app = FastAPI(
     title="FlagShield API",
     description="Test Before You Toggle.",
-    version="0.1.0",
+    version="0.5.0",
+    lifespan=lifespan,
 )
 
 
@@ -109,3 +126,43 @@ async def flagsmith_flags(client: FlagsmithClientDependency) -> dict[str, object
         "environment": client.settings.sandbox_name,
         "flags": flags,
     }
+
+
+class TestRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str = Field(min_length=1)
+    flags: list[str] = Field(min_length=1, max_length=6)
+
+
+def run_registry_dependency() -> RunRegistry:
+    return run_registry
+
+
+RunRegistryDependency = Annotated[RunRegistry, Depends(run_registry_dependency)]
+
+
+@app.post("/api/tests/run", status_code=status.HTTP_202_ACCEPTED, tags=["tests"])
+async def start_test_run(
+    request: TestRunRequest,
+    registry: RunRegistryDependency,
+) -> dict[str, object]:
+    """Start one managed local combination run and return its polling record."""
+    try:
+        run = await registry.start(request.profile, request.flags)
+    except ConcurrentRunError as exc:
+        raise HTTPException(status_code=409, detail="A test run is already active.") from exc
+    except (FlagSelectionError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return run.to_dict()
+
+
+@app.get("/api/tests/runs/{run_id}", tags=["tests"])
+async def get_test_run(
+    run_id: str,
+    registry: RunRegistryDependency,
+) -> dict[str, object]:
+    run = registry.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Test run not found.")
+    return run.to_dict()
