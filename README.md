@@ -2,371 +2,402 @@
 
 **Test Before You Toggle.**
 
-FlagShield is an open-source tool for detecting dangerous feature-flag combinations and application regressions before production releases. It integrates with self-hosted Flagsmith OSS and confines temporary mutations to a verified Sandbox.
+FlagShield is a local release-safety tool for finding application regressions caused by feature-flag combinations before those combinations reach Production. It was built for Toggle Wars 2026, Track 03: Build on Open Source Flagsmith.
 
-## Project status
+FlagShield temporarily applies every Boolean combination of selected flags in a verified Flagsmith `Sandbox`, sends a trusted server-defined request to the application under test, evaluates independent assertions, restores the original flag states, and produces an evidence-based release recommendation.
 
-Milestone M7 adds a responsive React dashboard for configuring, running, and
-reviewing real FlagShield analyses without weakening the existing Sandbox safety
-boundaries.
+> FlagShield is a local MVP. It is not an internet-facing control plane, does not deploy software, and never modifies Development or Production.
 
-### Implemented
+## Why this exists
 
-- FastAPI application with `GET /health`
-- Validated `.env` configuration with safe missing-configuration handling
-- Reusable asynchronous HTTPX client with bounded timeouts
-- Separate Management API and Flags API authentication
-- Strict verification that the target is exactly `Sandbox` and belongs to the configured project
-- Paginated project feature and environment feature-state discovery
-- Evaluated standard/Boolean flag retrieval and normalized responses
-- Sanitized handling for authentication, connectivity, response, and environment-verification failures
-- Mocked automated tests and an opt-in local integration test
-- Typed snapshots with dynamic environment-level feature-state resolution
-- PATCH-only Boolean updates scoped to the verified Sandbox
-- Evaluated configuration verification before test code runs
-- Automatic restoration after success, exceptions, partial updates, and cancellation
-- A process-local exclusive execution guard and restoration outcome reporting
-- Independent checkout demo API on port `8082`
-- Per-request Flagsmith SDK evaluation using only the environment key
-- Integer currency calculations with explicit rounding behavior
-- An intentional, documented checkout-v2 and smart-discount interaction defect
-- Exhaustive tests for all eight Boolean flag combinations
-- Real checkout integration tests using M3 automatic Sandbox restoration
-- Deterministic `itertools.product` generation for one to six selected flags
-- Typed, validated, server-owned application test profiles and assertions
-- Independent correct checkout expectations (never imported from demo logic)
-- One guarded snapshot and sequential Sandbox session for an entire test run
-- Structured per-configuration results, progress counts, timings, and restoration status
-- Bounded in-process task registry with polling and concurrent-run rejection
-- Opt-in real eight-configuration M5 test against Flagsmith and demo port `8082`
-- Deterministic PASS, BLOCK, INCONCLUSIVE, and PENDING release recommendations
-- Generic single-flag and pairwise interaction ranking from measured evidence
-- Structured risk reports with coverage, failure rates, assertion differences, and limitations
-- Report summary, detail, and downloadable JSON APIs backed by the bounded run registry
-- React, TypeScript, Vite, and Material UI dashboard on port `5173`
-- Live backend and Flagsmith connection verification with dynamic flag discovery
-- Exhaustive run submission and non-overlapping progress polling
-- Configuration evidence, interaction analysis, restoration, and release-decision views
-- Session report history and direct JSON report export
-- Responsive, keyboard-accessible loading, empty, failure, and active-run states
+Flags that behave correctly alone can fail when enabled together. A normal happy-path test or a list of current flag values does not prove that every planned combination is safe.
 
-FlagShield performs reads and narrowly scoped `PATCH` requests that contain only
-an `enabled` Boolean. Production and any environment name other than exactly
-`Sandbox` are rejected before mutation.
+FlagShield closes that evidence gap by:
 
-### Planned (not yet implemented)
+- discovering real Boolean features from Flagsmith;
+- exhaustively testing 1-6 selected flags;
+- checking the application's response against expectations implemented independently from the application;
+- ranking observed single-flag and pairwise failure associations; and
+- treating unverified restoration or incomplete evidence as inconclusive, never as a pass.
 
-- Persistent reporting and historical comparison workflows
-- Database persistence
+## Why Flagsmith is essential
 
-No public mutation endpoint, persistent task queue, or database is included yet.
+Flagsmith is the source of truth and the safety boundary for the workflow. FlagShield uses:
 
-## Structure
+- the **Management API** to verify project/environment identity, discover features and environment-level feature states, take snapshots, and apply narrowly scoped temporary `enabled` updates;
+- the **Flags API environment key** to read freshly evaluated flag values before application assertions run; and
+- the demo application's independent Flags API evaluation to ensure the tested application observes the same real state.
 
-```text
-flagshield/
-|-- backend/
-|   |-- app/
-|   |   |-- __init__.py
-|   |   |-- config.py
-|   |   |-- checkout_profile.py
-|   |   |-- engine.py
-|   |   |-- flagsmith.py
-|   |   |-- profiles.py
-|   |   |-- reports.py
-|   |   |-- runs.py
-|   |   |-- sandbox.py
-|   |   `-- main.py
-|   |-- tests/
-|   |   |-- integration/
-|   |   |   |-- test_engine_live.py
-|   |   |   |-- test_flagsmith_live.py
-|   |   |   `-- test_flagsmith_mutation_live.py
-|   |   |-- test_engine.py
-|   |   |-- test_flagsmith.py
-|   |   |-- test_reports.py
-|   |   |-- test_runs.py
-|   |   |-- test_sandbox.py
-|   |   |-- test_test_api.py
-|   |   `-- test_health.py
-|   `-- requirements.txt
-|-- demo/
-|   |-- __init__.py
-|   |-- app.py
-|   |-- checkout.py
-|   |-- flagsmith.py
-|   `-- tests/
-|       |-- integration/
-|       |   `-- test_checkout_live.py
-|       `-- test_app.py
-|-- frontend/
-|   |-- src/
-|   |   |-- components/
-|   |   |-- api.ts
-|   |   |-- App.tsx
-|   |   |-- formatters.ts
-|   |   |-- main.tsx
-|   |   |-- theme.ts
-|   |   `-- types.ts
-|   |-- index.html
-|   |-- package.json
-|   |-- tsconfig.json
-|   `-- vite.config.js
-|-- .env.example
-|-- .gitignore
-|-- LICENSE
-|-- pytest.ini
-`-- README.md
+The engine fails closed unless the configured key resolves to an environment named exactly `Sandbox` in the configured project.
+
+## Implemented capabilities
+
+- Real Flagsmith OSS Management API and Flags API integration
+- Exact Sandbox/project verification before every mutation
+- Dynamic standard Boolean feature discovery
+- Exhaustive, deterministic testing for 1-6 selected flags
+- Server-owned, typed application test profiles
+- Independent literal or computed JSON assertions
+- Sequential execution under a process-local exclusivity guard
+- Restoration after success, application failure, partial mutation, timeout, exception, or cancellation
+- Fresh evaluated-state verification before tests and after restoration
+- PASS, BLOCK, INCONCLUSIVE, and PENDING recommendations
+- Evidence-based single-flag and pairwise interaction ranking
+- Live React dashboard with non-overlapping polling
+- Session-based report history and downloadable JSON reports
+- Sanitized API errors and loopback-only documented startup
+
+## Verified demonstration
+
+The final browser-driven run used the three required checkout flags against a real local Flagsmith Sandbox.
+
+| Measure | Observed result |
+| --- | ---: |
+| Planned/executed configurations | 8 / 8 |
+| Passed | 6 |
+| Application regressions | 2 |
+| Infrastructure errors | 0 |
+| Untested | 0 |
+| Selected-configuration coverage | 100% |
+| Execution duration | approximately 68.094 seconds |
+| Release recommendation | **BLOCK** |
+| Top observed interaction | `checkout_v2=ON` and `smart_discount=ON` |
+| Matching failures / passes | 2 / 0 |
+| Restoration | independently verified |
+
+Both regressions returned HTTP 200, demonstrating why transport success is not enough:
+
+| Configuration detail | Expected | Actual |
+| --- | ---: | ---: |
+| Double discount, standard delivery | 900 minor units | 800 minor units |
+| Double discount, express delivery | 1000 minor units | 900 minor units |
+
+The double-discount behavior is an **intentional defect isolated to the demo**. It is not part of the generic engine.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    User[Developer or judge] --> UI[React + Vite dashboard<br/>127.0.0.1:5173]
+    UI -->|REST + polling| API[FastAPI backend<br/>127.0.0.1:8080]
+    API --> Registry[In-memory run/report registry]
+    API --> Engine[Combination engine]
+    Engine -->|Verified reads and guarded PATCH| FSM[Flagsmith OSS<br/>127.0.0.1:8000]
+    Engine -->|Fresh evaluated states| FSM
+    Engine -->|Trusted profile request| Demo[Checkout demo<br/>127.0.0.1:8082]
+    Demo -->|Environment-key evaluation| FSM
+    Engine -->|Assertions + restoration evidence| Registry
 ```
 
-The backend separates configuration validation, Flagsmith communication,
-temporary Sandbox orchestration, and HTTP route handling. The client does not
-follow redirects, never includes credentials in returned errors, and verifies
-Sandbox identity and feature-state ownership before every write. Mutation is an
-internal API only; it is not exposed through FastAPI.
+The backend, demo, and dashboard are separate local processes. Only the backend has the Management API key. The frontend never receives or calls Flagsmith with credentials.
 
-The demo is an independent FastAPI application. It uses only
-`FLAGSMITH_BASE_URL` and `FLAGSMITH_ENVIRONMENT_KEY`, evaluates flags for every
-checkout request, and never uses the Management API.
+See [docs/architecture.md](docs/architecture.md) for the execution sequence and trust boundaries.
 
-The M5 engine validates a server-owned profile, verifies Sandbox, acquires the
-existing process guard once, captures one original snapshot, and executes all
-configurations sequentially. Ordinary application assertion failures are
-recorded and testing continues. Flagsmith verification failures, target
-connectivity failures, timeouts, and redirects stop the run. The execution
-phase has a 90-second deadline within a 120-second budget, reserving 30 seconds
-for restoration attempts. Individual application requests time out after 12
-seconds, allowing the demo's bounded 10-second Flagsmith evaluation to finish.
+## Technology stack
 
-M6 analyzes only recorded evidence. Infrastructure errors, incomplete execution,
-inconsistent evidence, and unverified restoration produce an `INCONCLUSIVE`
-recommendation even when application regressions were also observed. A `PASS`
-is a scoped recommendation, never a guarantee of universal production safety.
-Suspected interactions are observed associations rather than claims of causation.
+| Layer | Technology |
+| --- | --- |
+| Flag service | Flagsmith OSS 2.295.2 (verified local version) |
+| Backend and engine | Python, FastAPI, HTTPX, Uvicorn, Pydantic |
+| Demo application | Python, FastAPI, HTTPX |
+| Tests | Pytest, Node.js test runner |
+| Dashboard | React 19, TypeScript, Vite, Material UI |
+| Reports | In-memory typed records and JSON export |
 
-The M7 frontend contains no credentials and never calls Flagsmith directly. It
-uses the backend's verified APIs, treats flag checkboxes as test-coverage
-selection only, polls one active run without overlapping requests, and displays
-only measured report evidence. Report history remains process-local because the
-backend registry is intentionally in memory.
+## Prerequisites
 
-## Ports
+The supported line is intentionally narrow because it is the configuration exercised by the final verification:
 
-| Component | Port | Status |
-| --- | ---: | --- |
-| Flagsmith OSS | `8000` | External |
-| FlagShield backend | `8080` | Implemented |
-| Demo application | `8082` | Implemented |
-| Frontend | `5173` | Implemented |
+| Requirement | Supported/tested version |
+| --- | --- |
+| Operating system | Windows 10/11 for `start-local.bat`; manual commands are portable |
+| Python | CPython 3.12.x (tested with 3.12.0) |
+| Node.js | 22.12 or newer within 22.x (tested with 22.23.1) |
+| npm | 10.x (tested with 10.9.8) |
+| Flagsmith OSS | 2.295.2 |
+
+You also need an already-running local Flagsmith instance. FlagShield does not install Flagsmith, download Docker images, or create/delete its data.
 
 ## Installation
 
-From Windows Command Prompt in the repository root:
+All commands below run from the repository root. Paths are relative; no personal filesystem path is required.
+
+### 1. Create the Python environment
+
+Windows Command Prompt:
 
 ```cmd
-.venv\Scripts\activate
-python -m pip install -r backend\requirements.txt
-cd frontend
-npm install
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r backend\requirements-lock.txt
 ```
 
-If `.env` does not already exist, create it from the placeholder file:
+`backend/requirements-lock.txt` is the exact tested Python dependency closure. `backend/requirements.txt` retains compatible ranges for deliberate dependency maintenance.
+
+### 2. Install the frontend exactly from its lockfile
+
+```cmd
+cd frontend
+npm ci
+cd ..
+```
+
+Use `npm ci`, not `npm install`, for a clean reproducible installation. It uses `frontend/package-lock.json` and does not rewrite dependency versions.
+
+### 3. Create local configuration
 
 ```cmd
 copy .env.example .env
 ```
 
-Never overwrite an existing `.env` or commit real credentials.
+Edit `.env` locally with the values from the Flagsmith setup below. Never commit or share this file. FlagShield does not modify it.
 
-## Configuration
+## Flagsmith setup
 
-The backend loads the repository-root `.env` file using `python-dotenv`.
+Use a local Flagsmith OSS organisation and project dedicated to evaluation or development. The verified setup used Flagsmith OSS 2.295.2.
 
-| Variable | Purpose |
-| --- | --- |
-| `FLAGSMITH_BASE_URL` | Flagsmith API base URL, including `/api/v1` |
-| `FLAGSMITH_PROJECT_ID` | Numeric project identifier |
-| `FLAGSMITH_SANDBOX_NAME` | Must be exactly `Sandbox` |
-| `FLAGSMITH_ENVIRONMENT_KEY` | Sandbox environment key for the Flags API |
-| `FLAGSMITH_MANAGEMENT_API_KEY` | Management API token with read access and `UPDATE_FEATURE_STATE` for guarded Sandbox mutation |
+### 1. Create the project and Sandbox
 
-The Management API uses `Authorization: Api-Key <token>`. The Flags API uses `X-Environment-Key`. Credentials are never returned by FlagShield.
+1. In Flagsmith, create or select an organisation and project.
+2. Record the project's numeric ID.
+3. Create or select an environment named exactly `Sandbox` (case-sensitive).
+4. Do not point FlagShield at Development or Production; any environment name other than `Sandbox` is rejected.
 
-## Run the backend
+### 2. Create the required demo flags
 
-```cmd
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8080
+Create these project features as standard Boolean flags, with environment-level states available in Sandbox:
+
+| Feature name | Type | Purpose |
+| --- | --- | --- |
+| `checkout_v2` | Standard Boolean | Selects the redesigned checkout component |
+| `smart_discount` | Standard Boolean | Applies the 10% pricing discount |
+| `express_delivery` | Standard Boolean | Adds the fixed express charge |
+
+Their initial ON/OFF values may vary. FlagShield snapshots the actual starting values and restores those same values after a run.
+
+### 3. Obtain the two keys
+
+- **Sandbox environment key:** the server-side environment/SDK key for the Sandbox. The demo and backend use it only for evaluated Flags API reads.
+- **Management API key:** a local Management API token that can read the configured project, environment, features, and feature states and has permission to update feature states (`UPDATE_FEATURE_STATE`) in Sandbox.
+
+Use the least-privileged token your Flagsmith deployment permits. Do not place either key in frontend code.
+
+### 4. Configure `.env`
+
+```dotenv
+FLAGSMITH_BASE_URL=http://127.0.0.1:8000/api/v1
+FLAGSMITH_PROJECT_ID=replace-with-project-id
+FLAGSMITH_SANDBOX_NAME=Sandbox
+FLAGSMITH_ENVIRONMENT_KEY=replace-with-your-flagsmith-environment-key
+FLAGSMITH_MANAGEMENT_API_KEY=replace-with-your-management-api-key
 ```
 
-Interactive API documentation is available at `http://127.0.0.1:8080/docs`.
+These five variables are the complete runtime configuration. The base URL must end in `/api/v1`; the project ID must be a positive integer.
 
-## Run the checkout demo
+## Start locally on Windows
+
+With Flagsmith already running:
 
 ```cmd
-python -m uvicorn demo.app:app --host 127.0.0.1 --port 8082
+start-local.bat
 ```
 
-Demo API documentation is available at `http://127.0.0.1:8082/docs`.
+The launcher:
 
-## Run the frontend
+- resolves every path relative to itself;
+- validates `.venv`, `.env`, and frontend dependencies;
+- checks the configured Flagsmith base URL without printing credentials;
+- recognizes already-running FlagShield services and avoids duplicates;
+- refuses to start over an unknown process occupying ports 8080, 8082, or 5173;
+- starts each missing service on `127.0.0.1`; and
+- never installs packages, terminates processes, modifies `.env`, downloads images, or touches Flagsmith data.
 
-In a third Command Prompt from the repository root:
+Safe preflight without starting anything:
+
+```cmd
+start-local.bat --check
+```
+
+### Manual startup alternative
+
+Open three terminals in the repository root.
+
+Backend (exactly one worker):
+
+```cmd
+.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8080 --workers 1
+```
+
+Checkout demo:
+
+```cmd
+.venv\Scripts\python.exe -m uvicorn demo.app:app --host 127.0.0.1 --port 8082 --workers 1
+```
+
+Dashboard:
 
 ```cmd
 cd frontend
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The Vite development server proxies the backend
-API to `http://127.0.0.1:8080`; the checkout demo must also be running on port
-`8082` before starting a real analysis.
+Open `http://127.0.0.1:5173`. API documentation is available locally at `http://127.0.0.1:8080/docs` and `http://127.0.0.1:8082/docs`.
 
-## API
+## Use the dashboard
 
-Health check:
+1. Confirm the header shows the backend online and Flagsmith verified for Sandbox.
+2. Review the dynamically discovered Boolean flags and their current verified states.
+3. Select 1-6 flags. Selection controls coverage; it does not toggle flags immediately.
+4. Select all three checkout flags for the verified eight-configuration demonstration.
+5. Choose **Run analysis**.
+6. Watch measured configuration progress. During execution, the UI labels previous values as pre-run states and does not claim temporary values are current.
+7. Review the recommendation, configuration matrix, expected/actual assertion values, suspected interactions, and restoration status.
+8. Use session history to reopen a report or **Export JSON** to download its complete evidence.
 
-```cmd
-curl http://127.0.0.1:8080/health
+Do not close or forcibly terminate the backend while it is mutating Sandbox.
+
+## How an analysis works
+
+For `n` selected flags, the engine generates `2^n` configurations with OFF before ON. It then:
+
+1. validates the server-owned profile and selected flag names;
+2. verifies the configured environment is the expected project and exactly `Sandbox`;
+3. acquires the process-local execution guard;
+4. captures and evaluates the original environment-level states;
+5. applies each configuration sequentially using only `PATCH {"enabled": boolean}`;
+6. re-reads evaluated Flagsmith states and rejects mismatches;
+7. calls the profile's trusted application target;
+8. records HTTP and JSON assertion evidence without stopping for ordinary application failures;
+9. restores the captured snapshot in a shielded cleanup path; and
+10. independently verifies evaluated restoration before finalizing the recommendation.
+
+Application requests have a 12-second timeout. The execution phase has a 90-second deadline inside a 120-second overall budget, reserving 30 seconds for restoration.
+
+## Independent assertions and the demo defect
+
+The demo pricing component correctly applies a 10% smart discount. Its intentionally defective checkout-v2 component applies the same discount a second time when `checkout_v2` and `smart_discount` are both ON.
+
+The correct expectation is implemented separately in `backend/app/checkout_profile.py`; it never imports the demo's checkout calculation. For a subtotal of 1000 minor units it independently calculates:
+
+```text
+expected = subtotal - floor(10% discount when enabled) + 100 express charge when enabled
 ```
 
-Verify the configured Sandbox connection:
+This independence lets FlagShield identify semantically incorrect HTTP 200 responses rather than reproducing the application's bug in its oracle.
 
-```cmd
-curl http://127.0.0.1:8080/api/flagsmith/status
-```
+## Recommendation semantics
 
-Retrieve normalized evaluated flags:
+| Decision | Meaning |
+| --- | --- |
+| `PENDING` | Execution or restoration has not finished. |
+| `PASS` | Every planned configuration passed, evidence is complete, and original Sandbox restoration was verified. The decision applies only to the tested scope. |
+| `BLOCK` | Testing completed with verified restoration, but one or more application assertions failed. |
+| `INCONCLUSIVE` | Infrastructure errors, incomplete execution, inconsistent evidence, cancellation, or unverified restoration prevents a reliable release decision. |
 
-```cmd
-curl http://127.0.0.1:8080/api/flagsmith/flags
-```
+Recommendations are advisory. Observed flag associations do not prove causation, and PASS is not a universal production-safety guarantee.
 
-The flags response includes feature ID, feature UUID when available, feature-state ID, name, and enabled state. It does not include credentials or raw upstream error bodies.
+## Add another application profile
 
-Start the checkout combination profile:
+Profiles are trusted Python definitions, not user-supplied requests. A profile supplies a fixed target, path, method, body, expected status, assertions, and any required evaluated flags. The generic combination engine does not need to change.
+
+See [docs/custom-profiles.md](docs/custom-profiles.md) for a practical profile example, registration steps, safety rules, and test guidance.
+
+## Backend API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/health` | Backend process health |
+| `GET` | `/api/flagsmith/status` | Verify configured project and Sandbox identity |
+| `GET` | `/api/flagsmith/flags` | Return normalized evaluated standard Boolean flags |
+| `POST` | `/api/tests/run` | Start one run; accepts `profile` and 1-6 unique flag names |
+| `GET` | `/api/tests/runs/{run_id}` | Poll run status, counts, evidence, and restoration |
+| `GET` | `/api/reports` | List in-memory report summaries, newest first |
+| `GET` | `/api/reports/{run_id}` | Retrieve a complete risk report |
+| `GET` | `/api/reports/{run_id}/export` | Download the report as JSON |
+
+Start a checkout analysis:
 
 ```cmd
 curl -X POST http://127.0.0.1:8080/api/tests/run -H "Content-Type: application/json" -d "{\"profile\":\"checkout\",\"flags\":[\"checkout_v2\",\"smart_discount\",\"express_delivery\"]}"
 ```
 
-The `202 Accepted` response contains a unique `run_id`, status, count fields,
-planned configurations, per-configuration assertions, and restoration state.
-Poll that same record with:
-
-```cmd
-curl http://127.0.0.1:8080/api/tests/runs/72c1f8a9e5f4bfa9ecb5dca11a8e472
-```
-
-Replace the example ID with the returned `run_id`. A second active run receives
-HTTP 409 and an unknown run ID receives HTTP 404. Run the backend with exactly
-one Uvicorn worker: the guard and bounded 50-run registry are process-local.
-
-List report summaries and retrieve a complete report:
-
-```cmd
-curl http://127.0.0.1:8080/api/reports
-curl http://127.0.0.1:8080/api/reports/72c1f8a9e5f4bfa9ecb5dca11a8e472
-```
-
-Download the complete JSON report:
-
-```cmd
-curl -OJ http://127.0.0.1:8080/api/reports/72c1f8a9e5f4bfa9ecb5dca11a8e472/export
-```
-
-Replace the example ID with the run's actual `run_id`. Unfinished runs return a
-report with a `PENDING` recommendation. Unknown report IDs return HTTP 404.
-
-## Checkout demo API
-
-Health check:
-
-```cmd
-curl http://127.0.0.1:8082/health
-```
-
-Checkout request:
-
-```cmd
-curl -X POST http://127.0.0.1:8082/checkout -H "Content-Type: application/json" -d "{\"subtotal\":1000}"
-```
-
-`subtotal` is a positive integer in minor currency units. The 10% smart
-discount is calculated with integer floor division, so a fractional minor unit
-is rounded down. Express delivery adds 100 units.
-
-### Intentional demonstration defect
-
-The pricing component applies the smart discount. The redesigned checkout-v2
-component accidentally applies that discount again. Therefore, enabling
-`checkout_v2` and `smart_discount` together subtracts 20% while each feature
-works correctly on its own. The endpoint intentionally returns the incorrect
-calculation with HTTP 200 so FlagShield can detect a genuine regression.
+A second active run receives HTTP 409. Unknown run/report IDs receive HTTP 404. Invalid profile or flag selections receive HTTP 422.
 
 ## Tests
 
-Run the mocked test suite:
+### Normal automated suite
 
 ```cmd
-python -m pytest -q
-```
-
-Run the frontend type check, unit tests, and production build:
-
-```cmd
+.venv\Scripts\python.exe -m pytest -q
 cd frontend
 npm run typecheck
 npm test
 npm run build
 ```
 
-Run the explicit read-only integration test against the configured local server:
+The verified baseline is 84 Python tests passed with four opt-in live tests skipped, plus six frontend tests, successful TypeScript validation, and a successful production build.
+
+### Explicit live integration tests
+
+These tests use the real local Flagsmith instance. Run them sequentially, never in parallel.
+
+Read-only connection:
 
 ```cmd
 set RUN_FLAGSMITH_INTEGRATION=1
-python -m pytest backend\tests\integration\test_flagsmith_live.py -q
+.venv\Scripts\python.exe -m pytest backend\tests\integration\test_flagsmith_live.py -q
 ```
 
-Run the explicitly opt-in real Sandbox mutation/restoration test:
+Sandbox mutation and exception restoration:
 
 ```cmd
 set RUN_FLAGSMITH_MUTATION_INTEGRATION=1
-python -m pytest backend\tests\integration\test_flagsmith_mutation_live.py -q
+.venv\Scripts\python.exe -m pytest backend\tests\integration\test_flagsmith_mutation_live.py -q
 ```
 
-Run the real checkout demo configurations through Flagsmith and M3 restoration:
+Real checkout configurations:
 
 ```cmd
 set RUN_DEMO_INTEGRATION=1
-python -m pytest demo\tests\integration\test_checkout_live.py -q -s
+.venv\Scripts\python.exe -m pytest demo\tests\integration\test_checkout_live.py -q -s
 ```
 
-With the demo server running on port `8082`, run the real exhaustive M5 engine:
+Real exhaustive engine (requires demo port 8082):
 
 ```cmd
 set RUN_FLAGSHIELD_ENGINE_INTEGRATION=1
-python -m pytest backend\tests\integration\test_engine_live.py -q -s
+.venv\Scripts\python.exe -m pytest backend\tests\integration\test_engine_live.py -q -s
 ```
 
-Live tests are skipped during the default suite. The mutation test temporarily
-toggles only `checkout_v2` in the verified Sandbox, verifies evaluation, and
-restores its original state, including after an intentional exception.
+Together, the normal and four live suites produced 88 passing Python tests during final verification.
 
-Temporary configuration uses an exclusive process-level guard. This does not
-protect against external writers or separate worker processes, does not provide
-database-style atomicity, and cannot guarantee restoration after process
-termination.
+## Security and operational constraints
 
-## Safety boundaries
+- **Sandbox only:** the configured environment must be named exactly `Sandbox` and belong to the configured project.
+- **Least privilege:** the Management API token needs read access plus feature-state update permission only for the intended local project/Sandbox.
+- **Local secrets:** credentials live only in ignored `.env`; they are never sent to the browser.
+- **One backend worker:** run Uvicorn with `--workers 1`. The run registry and lock are process-local.
+- **Loopback binding:** backend, demo, and frontend startup commands bind to `127.0.0.1`.
+- **No public mutation API:** only the internal guarded engine can update feature states.
+- **Trusted targets:** application profiles are server-owned; users cannot submit arbitrary URLs or assertions through the API.
+- **No Production action:** FlagShield neither deploys nor modifies Production or Development.
+- **Not internet-ready:** do not expose this MVP publicly without authentication, authorization, TLS, rate limiting, persistent coordination, and further hardening.
 
-- Never hardcode, print, log, or commit credentials.
-- Use only API paths verified against the installed Flagsmith OpenAPI schema.
-- Reject Production and fail closed when Sandbox identity cannot be verified.
-- Send feature-state `PATCH` requests only through the guarded Sandbox context.
-- PATCH only the selected feature's `enabled` field, preserving values and metadata.
-- Always verify temporary and restored state through the evaluated Flags API.
-- Never expose a general-purpose public mutation endpoint.
+## Known limitations
+
+- The process-local lock cannot coordinate multiple backend workers, other FlagShield processes, or external writers.
+- An abrupt process/host termination can prevent cleanup from completing; independently inspect Sandbox after such an event.
+- Reports are in memory and disappear when the backend restarts.
+- At most six flags can be selected (64 configurations).
+- Interaction analysis considers single flags and pairs only.
+- Ranked interactions are observed associations, not proof of causation.
+- Results cover only the selected flags, profile, request input, environment, and execution time.
+- Release recommendations are advisory.
+- The dashboard currently submits the built-in `checkout` profile; additional registered profiles can be invoked through the API unless the UI is extended.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing changes. Contributions must preserve Sandbox verification, automatic restoration, sanitized errors, and the intentional demo defect unless a change explicitly replaces the demonstration scenario.
 
 ## License
 
-FlagShield is licensed under the [MIT License](LICENSE).
+FlagShield is available under the [MIT License](LICENSE).
