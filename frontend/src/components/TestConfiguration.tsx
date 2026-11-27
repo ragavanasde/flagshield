@@ -15,6 +15,11 @@ import {
 } from '@mui/material'
 
 import { plannedCombinationCount } from '../formatters'
+import {
+  flagStateLabel,
+  flagStateValueIsVerified,
+  type FlagStatePhase,
+} from '../flagState'
 import type { NormalizedFlag } from '../types'
 
 interface TestConfigurationProps {
@@ -24,6 +29,7 @@ interface TestConfigurationProps {
   active: boolean
   canRun: boolean
   error: string | null
+  flagStatePhase: FlagStatePhase
   onToggle: (name: string) => void
   onRun: () => void
 }
@@ -35,6 +41,7 @@ export function TestConfiguration({
   active,
   canRun,
   error,
+  flagStatePhase,
   onToggle,
   onRun,
 }: TestConfigurationProps) {
@@ -63,6 +70,22 @@ export function TestConfiguration({
           Selection controls test coverage only. They never toggle flags directly.
         </Typography>
 
+        {flagStatePhase === 'pre_run' && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Values below are the last verified pre-run states. Temporary test states are not displayed as current.
+          </Alert>
+        )}
+        {flagStatePhase === 'verifying' && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Restoration finished. Refreshing current states from the verified Sandbox.
+          </Alert>
+        )}
+        {flagStatePhase === 'unverified' && flags.length > 0 && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            Current Sandbox states could not be verified. Displayed rows do not claim a restored value.
+          </Alert>
+        )}
+
         {loading && <LinearProgress aria-label="Loading feature flags" sx={{ mb: 2 }} />}
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
@@ -73,6 +96,7 @@ export function TestConfiguration({
             {flags.map((flag) => {
               const checked = selected.includes(flag.name)
               const selectionLimitReached = !checked && selected.length >= 6
+              const stateValueVerified = flagStateValueIsVerified(flagStatePhase)
               return (
                 <Stack
                   key={flag.feature_id}
@@ -100,10 +124,10 @@ export function TestConfiguration({
                     }
                   />
                   <Chip
-                    label={`Current: ${flag.enabled ? 'ON' : 'OFF'}`}
-                    color={flag.enabled ? 'success' : 'default'}
+                    label={flagStateLabel(flag.enabled, flagStatePhase)}
+                    color={stateValueVerified && flag.enabled ? 'success' : 'default'}
                     size="small"
-                    variant={flag.enabled ? 'filled' : 'outlined'}
+                    variant={stateValueVerified && flag.enabled ? 'filled' : 'outlined'}
                     sx={{ flexShrink: 0 }}
                   />
                 </Stack>

@@ -18,6 +18,7 @@ interface ConnectionHeaderProps {
   status: FlagsmithStatus | null
   loading: boolean
   error: string | null
+  refreshDisabled?: boolean
   onRefresh: () => void
 }
 
@@ -26,6 +27,7 @@ export function ConnectionHeader({
   status,
   loading,
   error,
+  refreshDisabled = false,
   onRefresh,
 }: ConnectionHeaderProps) {
   const verified = backendAvailable === true && status?.connected === true && !error
@@ -131,7 +133,7 @@ export function ConnectionHeader({
             variant="text"
             startIcon={<RefreshRounded />}
             onClick={onRefresh}
-            disabled={loading}
+            disabled={loading || refreshDisabled}
             aria-label="Refresh backend and Flagsmith connection"
           >
             Refresh

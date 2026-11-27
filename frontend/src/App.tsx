@@ -17,6 +17,7 @@ import { ResultsDashboard } from './components/ResultsDashboard'
 import { RunProgress } from './components/RunProgress'
 import { TestConfiguration } from './components/TestConfiguration'
 import { isTerminalRunStatus } from './formatters'
+import { LatestRequestGate, type FlagStatePhase } from './flagState'
 import type {
   FlagsmithStatus,
   NormalizedFlag,
@@ -40,6 +41,7 @@ export default function App() {
   const [flags, setFlags] = useState<NormalizedFlag[]>([])
   const [flagsLoading, setFlagsLoading] = useState(true)
   const [flagsError, setFlagsError] = useState<string | null>(null)
+  const [flagStatePhase, setFlagStatePhase] = useState<FlagStatePhase>('loading')
   const [selectedFlags, setSelectedFlags] = useState<string[]>([])
 
   const [run, setRun] = useState<TestRun | null>(null)
@@ -55,22 +57,33 @@ export default function App() {
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const autoSelectedHistory = useRef<string | null>(null)
+  const connectionRequestGate = useRef(new LatestRequestGate())
 
-  const loadConnections = useCallback(async (signal?: AbortSignal) => {
+  const loadConnections = useCallback(async (
+    signal?: AbortSignal,
+    loadingPhase: Extract<FlagStatePhase, 'loading' | 'verifying'> = 'loading',
+  ) => {
+    const request = connectionRequestGate.current.begin()
     setConnectionLoading(true)
     setFlagsLoading(true)
+    setFlagStatePhase(loadingPhase)
     setConnectionError(null)
     setFlagsError(null)
 
     try {
       const health = await api.health(signal)
+      if (!connectionRequestGate.current.isLatest(request)) return
       setBackendAvailable(health.status === 'ok')
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
+      if (
+        (error instanceof DOMException && error.name === 'AbortError') ||
+        !connectionRequestGate.current.isLatest(request)
+      ) return
       setBackendAvailable(false)
       setConnection(null)
       setConnectionError(errorMessage(error))
       setFlagsError('Feature flags cannot be loaded while the backend is unavailable.')
+      setFlagStatePhase('unverified')
       setConnectionLoading(false)
       setFlagsLoading(false)
       return
@@ -80,7 +93,7 @@ export default function App() {
       api.flagsmithStatus(signal),
       api.flags(signal),
     ])
-    if (signal?.aborted) return
+    if (signal?.aborted || !connectionRequestGate.current.isLatest(request)) return
 
     if (statusResult.status === 'fulfilled') {
       setConnection(statusResult.value)
@@ -92,6 +105,7 @@ export default function App() {
     if (flagsResult.status === 'fulfilled') {
       const availableFlags = flagsResult.value.flags
       setFlags(availableFlags)
+      setFlagStatePhase('current')
       setSelectedFlags((current) => {
         const availableNames = new Set(availableFlags.map((flag) => flag.name))
         const preserved = current.filter((name) => availableNames.has(name))
@@ -102,8 +116,8 @@ export default function App() {
           : availableFlags.slice(0, 3).map((flag) => flag.name)
       })
     } else {
-      setFlags([])
       setFlagsError(errorMessage(flagsResult.reason))
+      setFlagStatePhase('unverified')
     }
     setConnectionLoading(false)
     setFlagsLoading(false)
@@ -147,6 +161,7 @@ export default function App() {
         setRunError(null)
 
         if (isTerminalRunStatus(nextRun.status)) {
+          setFlagStatePhase('verifying')
           setReportLoading(true)
           setReportError(null)
           try {
@@ -159,6 +174,9 @@ export default function App() {
             if (!disposed) setReportError(errorMessage(error))
           } finally {
             if (!disposed) setReportLoading(false)
+          }
+          if (!disposed) {
+            await loadConnections(requestController.signal, 'verifying')
           }
           if (!disposed) {
             setActiveRunId(null)
@@ -214,6 +232,8 @@ export default function App() {
   const startRun = async () => {
     if (!canRun || runActive) return
     setSubmitting(true)
+    connectionRequestGate.current.invalidate()
+    setFlagStatePhase('pre_run')
     setRunError(null)
     setReportError(null)
     try {
@@ -223,6 +243,7 @@ export default function App() {
       setActiveRunId(started.run_id)
       setNotice('Combination analysis started in the verified Sandbox.')
     } catch (error) {
+      setFlagStatePhase('unverified')
       const message =
         error instanceof ApiError && error.status === 409
           ? 'Another analysis is already running. Wait for it to finish and refresh history.'
@@ -279,6 +300,7 @@ export default function App() {
         status={connection}
         loading={connectionLoading}
         error={connectionError}
+        refreshDisabled={runActive}
         onRefresh={() => void loadConnections()}
       />
 
@@ -308,6 +330,7 @@ export default function App() {
               active={runActive}
               canRun={canRun}
               error={flagsError}
+              flagStatePhase={flagStatePhase}
               onToggle={toggleFlag}
               onRun={() => void startRun()}
             />

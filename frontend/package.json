@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/formatters.test.ts",
+    "test": "node --test src/*.test.ts",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
