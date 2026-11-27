@@ -1,4 +1,9 @@
 # FlagShield
+## Demo Video
+
+[![Watch FlagShield Demo](https://img.youtube.com/vi/ibg59rIdHzc/0.jpg)](https://youtu.be/ibg59rIdHzc)
+
+[Watch the complete demonstration on YouTube](https://youtu.be/ibg59rIdHzc)
 
 **Test Before You Toggle.**
 
