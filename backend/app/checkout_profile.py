@@ -9,6 +9,7 @@ from backend.app.profiles import (
     TestProfile,
     TrustedTarget,
 )
+from backend.app.data_pipeline_profile import DATA_PIPELINE_PROFILE
 
 CHECKOUT_TARGET = TrustedTarget(
     name="checkout-demo",
@@ -62,7 +63,10 @@ CHECKOUT_PROFILE = TestProfile(
     ),
 )
 
-PROFILES: dict[str, TestProfile] = {CHECKOUT_PROFILE.name: CHECKOUT_PROFILE}
+PROFILES: dict[str, TestProfile] = {
+    CHECKOUT_PROFILE.name: CHECKOUT_PROFILE,
+    DATA_PIPELINE_PROFILE.name: DATA_PIPELINE_PROFILE,
+}
 
 
 def get_profile(name: str) -> TestProfile:

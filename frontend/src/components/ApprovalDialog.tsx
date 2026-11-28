@@ -16,6 +16,7 @@ import {
 } from '@mui/material'
 
 import type { ApprovalScope } from '../types'
+import { profileAssertionSummary } from '../profiles'
 
 interface ApprovalDialogProps {
   scope: ApprovalScope | null
@@ -87,7 +88,7 @@ export function ApprovalDialog({
                   Apply every ON/OFF combination to only the selected Sandbox flags.
                 </Detail>
                 <Detail label="Independent application assertions">
-                  Exercise the server-owned checkout profile and validate HTTP status and payable total independently from the demo implementation.
+                  {profileAssertionSummary(scope.profile)}
                 </Detail>
                 <Detail label="Automatic restoration and verification">
                   Snapshot original values, restore them after every outcome, and verify fresh evaluated states before completion.

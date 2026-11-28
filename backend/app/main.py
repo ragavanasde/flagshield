@@ -225,7 +225,13 @@ async def create_approval_plan(
 ) -> dict[str, object]:
     """Create a short-lived challenge for an exact, verified execution plan."""
     try:
-        get_profile(request.profile)
+        profile = get_profile(request.profile)
+        if any(
+            name not in profile.required_evaluated_flags for name in request.flags
+        ):
+            raise ValueError(
+                "Selected flags are not valid for the requested test profile."
+            )
         planned_count = len(generate_boolean_combinations(request.flags))
         verified = await client.verify_environment()
         challenge = await approvals.issue(

@@ -95,7 +95,7 @@ PROFILES: dict[str, TestProfile] = {
 
 The backend API can then start it without changing the generic engine. The request must include the same explicit approval structure documented in the README, with `profile` set to `inventory`, the selected flag list and count set to `bulk_pricing` and `2`, and target identifiers copied from the freshly verified status response.
 
-The current dashboard always submits `checkout`; a future dashboard profile selector must invalidate and rebuild approval whenever the profile changes.
+The dashboard currently exposes the reviewed `checkout` and `data_pipeline` profiles. Add reviewed UI metadata for any new registered profile; changing the selected profile must invalidate and rebuild approval.
 
 ## What the engine supplies
 

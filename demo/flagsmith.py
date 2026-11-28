@@ -13,7 +13,7 @@ import httpx
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_FLAGS = ("checkout_v2", "smart_discount", "express_delivery")
+CHECKOUT_REQUIRED_FLAGS = ("checkout_v2", "smart_discount", "express_delivery")
 
 
 class DemoConfigurationError(ValueError):
@@ -114,6 +114,21 @@ class FlagsmithEvaluator:
             await self._http.aclose()
 
     async def evaluate(self) -> EvaluatedFeatureStates:
+        states = await self.evaluate_named(CHECKOUT_REQUIRED_FLAGS)
+        return EvaluatedFeatureStates(
+            checkout_v2=states["checkout_v2"],
+            smart_discount=states["smart_discount"],
+            express_delivery=states["express_delivery"],
+        )
+
+    async def evaluate_named(
+        self,
+        required_flags: tuple[str, ...],
+    ) -> dict[str, bool]:
+        if not required_flags or any(not name for name in required_flags) or len(
+            set(required_flags)
+        ) != len(required_flags):
+            raise FlagEvaluationError("Required evaluated flag names are invalid.")
         try:
             response = await self._http.get(
                 "flags/",
@@ -151,7 +166,7 @@ class FlagsmithEvaluator:
                     "Flagsmith returned an invalid evaluated feature."
                 )
             name = feature.get("name")
-            if name not in REQUIRED_FLAGS:
+            if name not in required_flags:
                 continue
             enabled = raw_flag.get("enabled")
             if feature.get("type") != "STANDARD" or not isinstance(enabled, bool):
@@ -164,16 +179,12 @@ class FlagsmithEvaluator:
                 )
             states[name] = enabled
 
-        missing = [name for name in REQUIRED_FLAGS if name not in states]
+        missing = [name for name in required_flags if name not in states]
         if missing:
             raise FlagEvaluationError(
                 "Missing required evaluated flags: " + ", ".join(missing)
             )
-        return EvaluatedFeatureStates(
-            checkout_v2=states["checkout_v2"],
-            smart_discount=states["smart_discount"],
-            express_delivery=states["express_delivery"],
-        )
+        return states
 
 
 async def flagsmith_evaluator_dependency() -> AsyncIterator[FlagsmithEvaluator]:

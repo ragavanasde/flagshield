@@ -24,6 +24,11 @@ import { RunProgress } from './components/RunProgress'
 import { TestConfiguration } from './components/TestConfiguration'
 import { isTerminalRunStatus } from './formatters'
 import { LatestRequestGate, type FlagStatePhase } from './flagState'
+import {
+  flagsForProfile,
+  PROFILE_CONFIGS,
+  type ProfileName,
+} from './profiles'
 import type {
   FlagsmithStatus,
   NormalizedFlag,
@@ -32,9 +37,6 @@ import type {
   RiskReport,
   TestRun,
 } from './types'
-
-const CHECKOUT_FLAGS = ['checkout_v2', 'smart_discount', 'express_delivery']
-const TEST_PROFILE = 'checkout'
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message
@@ -50,6 +52,7 @@ export default function App() {
   const [flagsLoading, setFlagsLoading] = useState(true)
   const [flagsError, setFlagsError] = useState<string | null>(null)
   const [flagStatePhase, setFlagStatePhase] = useState<FlagStatePhase>('loading')
+  const [selectedProfile, setSelectedProfile] = useState<ProfileName>('checkout')
   const [selectedFlags, setSelectedFlags] = useState<string[]>([])
 
   const [run, setRun] = useState<TestRun | null>(null)
@@ -119,12 +122,12 @@ export default function App() {
       setFlagStatePhase('current')
       setSelectedFlags((current) => {
         const availableNames = new Set(availableFlags.map((flag) => flag.name))
-        const preserved = current.filter((name) => availableNames.has(name))
+        const profileNames = new Set(PROFILE_CONFIGS[selectedProfile].flags)
+        const preserved = current.filter(
+          (name) => availableNames.has(name) && profileNames.has(name),
+        )
         if (preserved.length > 0) return preserved
-        const checkoutAvailable = CHECKOUT_FLAGS.every((name) => availableNames.has(name))
-        return checkoutAvailable
-          ? [...CHECKOUT_FLAGS]
-          : availableFlags.slice(0, 3).map((flag) => flag.name)
+        return flagsForProfile(selectedProfile, availableFlags).map((flag) => flag.name)
       })
     } else {
       setFlagsError(errorMessage(flagsResult.reason))
@@ -132,7 +135,7 @@ export default function App() {
     }
     setConnectionLoading(false)
     setFlagsLoading(false)
-  }, [])
+  }, [selectedProfile])
 
   const loadHistory = useCallback(async (signal?: AbortSignal) => {
     setHistoryLoading(true)
@@ -219,6 +222,10 @@ export default function App() {
   }, [activeRunId, loadHistory])
 
   const runActive = activeRunId !== null || submitting || approvalLoading
+  const visibleFlags = useMemo(
+    () => flagsForProfile(selectedProfile, flags),
+    [flags, selectedProfile],
+  )
   const canRun = useMemo(
     () =>
       backendAvailable === true &&
@@ -233,14 +240,14 @@ export default function App() {
     () => (
       connection?.connected === true
         ? buildApprovalScope(
-            TEST_PROFILE,
+            selectedProfile,
             selectedFlags,
             2 ** selectedFlags.length,
             connection,
           )
         : null
     ),
-    [connection, selectedFlags],
+    [connection, selectedFlags, selectedProfile],
   )
 
   const approvalScope = approvalPlan?.scope ?? null
@@ -264,13 +271,19 @@ export default function App() {
     )
   }
 
+  const changeProfile = (profile: ProfileName) => {
+    if (runActive) return
+    setSelectedProfile(profile)
+    setSelectedFlags(flagsForProfile(profile, flags).map((flag) => flag.name))
+  }
+
   const requestApproval = async () => {
     if (!canRun || runActive || !currentApprovalScope) return
     setApprovalLoading(true)
     setApprovalAcknowledged(false)
     setRunError(null)
     try {
-      const plan = await api.createApproval(TEST_PROFILE, selectedFlags)
+      const plan = await api.createApproval(selectedProfile, selectedFlags)
       if (!approvalScopesMatch(plan.scope, currentApprovalScope)) {
         throw new ApiError('The verified approval plan changed before it could be reviewed.', 409)
       }
@@ -394,13 +407,14 @@ export default function App() {
               Feature interaction analysis
             </Typography>
             <Typography variant="body2" color="text.secondary" maxWidth={760}>
-              Exhaustively test selected Boolean flags against the checkout profile, inspect measured regression evidence, and verify Sandbox restoration before release.
+              Exhaustively test selected Boolean flags against a server-owned application profile, inspect measured regression evidence, and verify Sandbox restoration before release.
             </Typography>
           </Box>
 
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(360px, 0.82fr) minmax(440px, 1.18fr)' }, gap: 2.5, minWidth: 0 }}>
             <TestConfiguration
-              flags={flags}
+              flags={visibleFlags}
+              profile={selectedProfile}
               selected={selectedFlags}
               loading={flagsLoading}
               active={runActive}
@@ -408,6 +422,7 @@ export default function App() {
               error={flagsError}
               flagStatePhase={flagStatePhase}
               onToggle={toggleFlag}
+              onProfileChange={changeProfile}
               onRun={() => void requestApproval()}
             />
             <RunProgress run={run} pollingError={runError} />

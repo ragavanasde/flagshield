@@ -192,6 +192,12 @@ The approved safe scenario selected `smart_discount` and `express_delivery`, req
 
 The final approved BLOCK scenario kept one Agent Skill workflow active while the developer launched the interactive client and personally entered `APPROVE`. Run `b63c120547ec4cefad1f4223159ea4ef` executed all eight configurations in 65.945 seconds: six passed, two failed application assertions, none errored, and the recommendation was **BLOCK**. Both failures occurred with `checkout_v2=ON` and `smart_discount=ON`; the payable totals were 800 instead of 900 with standard delivery and 900 instead of 1000 with express delivery. Backend restoration was verified, and the official CLI independently confirmed that `checkout_v2`, `smart_discount`, and `express_delivery` all returned to OFF in Project 1, Sandbox 3. The ignored local export is `artifacts/flagshield-unsafe.json` with SHA-256 `41343090703B35427CE223F4C15333D1876CC3882B1CA1C5D71ECD85D5A9E797`.
 
+### Verified data-pipeline profile
+
+M16 reused the same approval, combination engine, assertion, reporting, interaction analysis, and restoration paths for a deterministic synthetic data pipeline. Approved run `1e3d5293fc284a568ff30f6718a88a89` selected `incremental_load` and `schema_validation`: all four configurations passed in 30.635 seconds and produced a **PASS** recommendation. Approved run `e109fd74f65a4154b0c68db4b36c9fb1` selected all three data-pipeline flags: eight configurations executed in 81.994 seconds, six passed, two failed, none errored, and the recommendation was **BLOCK**.
+
+Both failures required `incremental_load=ON` and `deduplication=ON`, independently of `schema_validation`. The defective implementation returned three records instead of four, omitted record `103`, and left `acct-1` as `pending` instead of the independently expected `active`; no duplicate records were reported. Backend restoration was verified after both runs, and the official CLI independently confirmed the selected Sandbox flags returned to OFF. The ignored local exports are `artifacts/flagshield-data-pipeline-safe.json` and `artifacts/flagshield-data-pipeline-unsafe.json`.
+
 For a concise demo recording, capture one continuous terminal session: invoke the Agent Skill for read-only discovery and a plan; show that it stops for a human decision; run the displayed client command in a human-controlled terminal; personally type `APPROVE`; show the configuration count, measured duration, recommendation, export path, backend restoration result, and official-CLI pre/post comparison. Keep `.env`, command history containing credentials, and all credential-bearing process environments out of frame. A BLOCK demo should also show the two assertion failures and the ranked `checkout_v2=ON` plus `smart_discount=ON` interaction; it must finish by showing restoration, not by leaving the flags in a test configuration.
 
 ## Prerequisites
@@ -261,6 +267,9 @@ Create these project features as standard Boolean flags, with environment-level 
 | `checkout_v2` | Standard Boolean | Selects the redesigned checkout component |
 | `smart_discount` | Standard Boolean | Applies the 10% pricing discount |
 | `express_delivery` | Standard Boolean | Adds the fixed express charge |
+| `incremental_load` | Standard Boolean | Enables the deterministic incremental batch |
+| `deduplication` | Standard Boolean | Enables pipeline deduplication, including the intentional interaction defect |
+| `schema_validation` | Standard Boolean | Enables deterministic input-schema checks |
 
 Their initial ON/OFF values may vary. FlagShield snapshots the actual starting values and restores those same values after a run.
 
@@ -392,6 +401,8 @@ Recommendations are advisory. Observed flag associations do not prove causation,
 
 Profiles are trusted Python definitions, not user-supplied requests. A profile supplies a fixed target, path, method, body, expected status, assertions, and any required evaluated flags. The generic combination engine does not need to change.
 
+The built-in `checkout` and `data_pipeline` profiles use disjoint flag sets through this same engine. The data-pipeline oracle independently checks record count, unique record IDs, updated field values, missing records, and duplicate records; it does not derive expectations from the intentionally defective pipeline implementation. Both profiles are selectable from the dashboard and release-safety client, and changing profile invalidates any existing approval scope.
+
 See [docs/custom-profiles.md](docs/custom-profiles.md) for a practical profile example, registration steps, safety rules, and test guidance.
 
 ## Backend API
@@ -422,7 +433,7 @@ npm test
 npm run build
 ```
 
-The M15 normal suite is 111 Python tests passed with four opt-in live tests skipped, plus eight frontend tests, successful TypeScript validation, and a successful production build.
+The M16 normal suite is 126 Python tests passed with four opt-in live tests skipped, plus ten frontend tests, successful TypeScript validation, and a successful production build.
 
 ### Explicit live integration tests
 
@@ -482,7 +493,7 @@ The four live suites remain opt-in because they use real local services and, exc
 - Ranked interactions are observed associations, not proof of causation.
 - Results cover only the selected flags, profile, request input, environment, and execution time.
 - Release recommendations are advisory.
-- The dashboard currently submits the built-in `checkout` profile; additional registered profiles can be invoked through the API unless the UI is extended.
+- New profiles require registration in both the server-owned profile registry and the dashboard's reviewed profile metadata.
 
 ## Contributing
 

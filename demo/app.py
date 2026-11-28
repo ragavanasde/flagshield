@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from demo.checkout import CheckoutResult, calculate_checkout
+from demo.data_pipeline import DataPipelineResult, run_data_pipeline
 from demo.flagsmith import (
     DemoConfigurationError,
     FlagEvaluationError,
@@ -17,9 +18,9 @@ from demo.flagsmith import (
 )
 
 app = FastAPI(
-    title="FlagShield Checkout Demo",
-    description="Realistic checkout target for feature-interaction testing.",
-    version="0.4.0",
+    title="FlagShield Application Demo",
+    description="Deterministic checkout and data-pipeline interaction targets.",
+    version="0.5.0",
 )
 
 
@@ -35,6 +36,22 @@ class CheckoutResponse(BaseModel):
     shipping_charge: int
     payable_total: int
     checkout_version: str
+    feature_states: dict[str, bool]
+
+
+class DataPipelineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: Literal["customer_updates_v1"]
+
+
+class DataPipelineResponse(BaseModel):
+    dataset_id: str
+    record_count: int
+    unique_record_ids: list[int]
+    updated_field_values: dict[str, str]
+    missing_record_ids: list[int]
+    duplicate_record_ids: list[int]
     feature_states: dict[str, bool]
 
 
@@ -75,3 +92,18 @@ async def checkout(
 ) -> CheckoutResult:
     states = await evaluator.evaluate()
     return calculate_checkout(request.subtotal, states)
+
+
+@app.post(
+    "/data-pipeline",
+    response_model=DataPipelineResponse,
+    tags=["data-pipeline"],
+)
+async def data_pipeline(
+    request: DataPipelineRequest,
+    evaluator: EvaluatorDependency,
+) -> DataPipelineResult:
+    states = await evaluator.evaluate_named(
+        ("incremental_load", "deduplication", "schema_validation")
+    )
+    return run_data_pipeline(request.dataset_id, states)

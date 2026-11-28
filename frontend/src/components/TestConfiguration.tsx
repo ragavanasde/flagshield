@@ -8,11 +8,16 @@ import {
   Checkbox,
   Chip,
   Divider,
+  FormControl,
   FormControlLabel,
+  InputLabel,
   LinearProgress,
+  MenuItem,
+  Select,
   Stack,
   Typography,
 } from '@mui/material'
+import type { SelectChangeEvent } from '@mui/material/Select'
 
 import { plannedCombinationCount } from '../formatters'
 import {
@@ -21,9 +26,11 @@ import {
   type FlagStatePhase,
 } from '../flagState'
 import type { NormalizedFlag } from '../types'
+import { PROFILE_CONFIGS, PROFILE_ORDER, type ProfileName } from '../profiles'
 
 interface TestConfigurationProps {
   flags: NormalizedFlag[]
+  profile: ProfileName
   selected: string[]
   loading: boolean
   active: boolean
@@ -31,11 +38,13 @@ interface TestConfigurationProps {
   error: string | null
   flagStatePhase: FlagStatePhase
   onToggle: (name: string) => void
+  onProfileChange: (profile: ProfileName) => void
   onRun: () => void
 }
 
 export function TestConfiguration({
   flags,
+  profile,
   selected,
   loading,
   active,
@@ -43,6 +52,7 @@ export function TestConfiguration({
   error,
   flagStatePhase,
   onToggle,
+  onProfileChange,
   onRun,
 }: TestConfigurationProps) {
   const combinations = plannedCombinationCount(selected.length)
@@ -63,7 +73,23 @@ export function TestConfiguration({
             </Typography>
             <Typography variant="h2">Select Boolean flags</Typography>
           </Box>
-          <Chip label="Profile: checkout" size="small" variant="outlined" />
+          <FormControl size="small" sx={{ minWidth: 180 }} disabled={active}>
+            <InputLabel id="test-profile-label">Test profile</InputLabel>
+            <Select
+              labelId="test-profile-label"
+              value={profile}
+              label="Test profile"
+              onChange={(event: SelectChangeEvent) => {
+                onProfileChange(event.target.value as ProfileName)
+              }}
+            >
+              {PROFILE_ORDER.map((name) => (
+                <MenuItem key={name} value={name}>
+                  {PROFILE_CONFIGS[name].label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
         </Stack>
 
         <Typography variant="body2" color="text.secondary" mb={2}>
