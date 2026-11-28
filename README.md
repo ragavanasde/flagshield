@@ -7,7 +7,7 @@
 
 **Test Before You Toggle.**
 
-FlagShield is a local release-safety tool for finding application regressions caused by feature-flag combinations before those combinations reach Production. It was built for Toggle Wars 2026, Track 03: Build on Open Source Flagsmith.
+FlagShield is a local release-safety tool for finding application regressions caused by feature-flag combinations before those combinations reach Production. It was built for Toggle Wars 2026, Track 03: Build on Open Source Flagsmith, and strengthened for Track 02: AI Agents and Feature Flags.
 
 FlagShield temporarily applies every Boolean combination of selected flags in a verified Flagsmith `Sandbox`, sends a trusted server-defined request to the application under test, evaluates independent assertions, restores the original flag states, and produces an evidence-based release recommendation.
 
@@ -25,6 +25,14 @@ FlagShield closes that evidence gap by:
 - ranking observed single-flag and pairwise failure associations; and
 - treating unverified restoration or incomplete evidence as inconclusive, never as a pass.
 
+## Track 02 — approved feature-flag automation
+
+FlagShield is a deterministic developer automation tool, not an LLM-powered agent. It uses genuine Flagsmith Management API and Flags API operations to discover Boolean features, plan exhaustive configurations, temporarily apply each selected Sandbox state, and verify the evaluated result.
+
+Before any execution request is sent, the dashboard presents the verified Sandbox and project identifiers, selected flags, profile, planned combination count, temporary operations, independent assertions, restoration behavior, and Production/Development protections. The developer must check an explicit authorization box and choose **Approve and run**. The backend rejects missing, false, stale, or mismatched acknowledgements, binds the accepted acknowledgement to the exact scope, and checks the approved environment identity again immediately before mutation. The report and JSON export retain that scope and the server-recorded acknowledgement time without claiming a user identity.
+
+The engine detects application regressions with independent assertions, gives a clear PASS/BLOCK/INCONCLUSIVE recommendation, and verifies restoration of the original Sandbox values. It reports the actual number of configurations executed and measured duration. This replaces manual combination enumeration, repeated flag toggles, state checks, application calls, assertion comparison, restoration checks, and evidence collation; it does not invent time or financial savings.
+
 ## Why Flagsmith is essential
 
 Flagsmith is the source of truth and the safety boundary for the workflow. FlagShield uses:
@@ -39,6 +47,7 @@ The engine fails closed unless the configured key resolves to an environment nam
 
 - Real Flagsmith OSS Management API and Flags API integration
 - Exact Sandbox/project verification before every mutation
+- Explicit human approval bound to flags, profile, planned count, and verified target
 - Dynamic standard Boolean feature discovery
 - Exhaustive, deterministic testing for 1-6 selected flags
 - Server-owned, typed application test profiles
@@ -54,7 +63,7 @@ The engine fails closed unless the configured key resolves to an environment nam
 
 ## Verified demonstration
 
-The final browser-driven run used the three required checkout flags against a real local Flagsmith Sandbox.
+The final browser-driven run used the three required checkout flags against a real local Flagsmith Sandbox. Chrome first cancelled the approval dialog and verified that no run was created, then reopened the dialog and explicitly approved the exact scope.
 
 | Measure | Observed result |
 | --- | ---: |
@@ -64,11 +73,12 @@ The final browser-driven run used the three required checkout flags against a re
 | Infrastructure errors | 0 |
 | Untested | 0 |
 | Selected-configuration coverage | 100% |
-| Execution duration | approximately 68.094 seconds |
+| Execution duration | 75.707 seconds |
 | Release recommendation | **BLOCK** |
 | Top observed interaction | `checkout_v2=ON` and `smart_discount=ON` |
 | Matching failures / passes | 2 / 0 |
 | Restoration | independently verified |
+| Approval evidence | exact scope plus server-recorded acknowledgement time |
 
 Both regressions returned HTTP 200, demonstrating why transport success is not enough:
 
@@ -254,9 +264,10 @@ Open `http://127.0.0.1:5173`. API documentation is available locally at `http://
 3. Select 1-6 flags. Selection controls coverage; it does not toggle flags immediately.
 4. Select all three checkout flags for the verified eight-configuration demonstration.
 5. Choose **Run analysis**.
-6. Watch measured configuration progress. During execution, the UI labels previous values as pre-run states and does not claim temporary values are current.
-7. Review the recommendation, configuration matrix, expected/actual assertion values, suspected interactions, and restoration status.
-8. Use session history to reopen a report or **Export JSON** to download its complete evidence.
+6. Review the complete approved scope, check the explicit authorization box, and choose **Approve and run**. Cancel closes the dialog without starting a run or mutating flags.
+7. Watch measured configuration progress. During execution, the UI labels previous values as pre-run states and does not claim temporary values are current.
+8. Review the recommendation, configuration matrix, approval evidence, measured duration, expected/actual assertion values, suspected interactions, and restoration status.
+9. Use session history to reopen a report or **Export JSON** to download its complete evidence.
 
 Do not close or forcibly terminate the backend while it is mutating Sandbox.
 
@@ -264,16 +275,18 @@ Do not close or forcibly terminate the backend while it is mutating Sandbox.
 
 For `n` selected flags, the engine generates `2^n` configurations with OFF before ON. It then:
 
-1. validates the server-owned profile and selected flag names;
-2. verifies the configured environment is the expected project and exactly `Sandbox`;
-3. acquires the process-local execution guard;
-4. captures and evaluates the original environment-level states;
-5. applies each configuration sequentially using only `PATCH {"enabled": boolean}`;
-6. re-reads evaluated Flagsmith states and rejects mismatches;
-7. calls the profile's trusted application target;
-8. records HTTP and JSON assertion evidence without stopping for ordinary application failures;
-9. restores the captured snapshot in a shielded cleanup path; and
-10. independently verifies evaluated restoration before finalizing the recommendation.
+1. validates the server-owned profile, selected flag names, and explicit approval acknowledgement;
+2. binds that approval to the exact profile, flags, planned count, and verified Sandbox identity;
+3. verifies the configured environment is the expected project and exactly `Sandbox`;
+4. acquires the process-local execution guard;
+5. captures and evaluates the original environment-level states;
+6. checks the snapshot target against the approved environment identity before mutation;
+7. applies each configuration sequentially using only `PATCH {"enabled": boolean}`;
+8. re-reads evaluated Flagsmith states and rejects mismatches;
+9. calls the profile's trusted application target;
+10. records HTTP and JSON assertion evidence without stopping for ordinary application failures;
+11. restores the captured snapshot in a shielded cleanup path; and
+12. independently verifies evaluated restoration before finalizing the recommendation.
 
 Application requests have a 12-second timeout. The execution phase has a 90-second deadline inside a 120-second overall budget, reserving 30 seconds for restoration.
 
@@ -313,19 +326,19 @@ See [docs/custom-profiles.md](docs/custom-profiles.md) for a practical profile e
 | `GET` | `/health` | Backend process health |
 | `GET` | `/api/flagsmith/status` | Verify configured project and Sandbox identity |
 | `GET` | `/api/flagsmith/flags` | Return normalized evaluated standard Boolean flags |
-| `POST` | `/api/tests/run` | Start one run; accepts `profile` and 1-6 unique flag names |
+| `POST` | `/api/tests/run` | Start one run; requires profile, 1-6 unique flags, and an exact explicit approval acknowledgement |
 | `GET` | `/api/tests/runs/{run_id}` | Poll run status, counts, evidence, and restoration |
 | `GET` | `/api/reports` | List in-memory report summaries, newest first |
 | `GET` | `/api/reports/{run_id}` | Retrieve a complete risk report |
 | `GET` | `/api/reports/{run_id}/export` | Download the report as JSON |
 
-Start a checkout analysis:
+The dashboard is the recommended way to submit an approved analysis. Direct API callers must first read `/api/flagsmith/status`, present the same scope to the developer, and submit an acknowledgement whose `scope` exactly matches the request and current verified target. For example, when the status endpoint reports environment ID `7` and project ID `1`:
 
 ```cmd
-curl -X POST http://127.0.0.1:8080/api/tests/run -H "Content-Type: application/json" -d "{\"profile\":\"checkout\",\"flags\":[\"checkout_v2\",\"smart_discount\",\"express_delivery\"]}"
+curl -X POST http://127.0.0.1:8080/api/tests/run -H "Content-Type: application/json" -d "{\"profile\":\"checkout\",\"flags\":[\"checkout_v2\",\"smart_discount\",\"express_delivery\"],\"approval\":{\"acknowledged\":true,\"scope\":{\"profile\":\"checkout\",\"selected_flags\":[\"checkout_v2\",\"smart_discount\",\"express_delivery\"],\"planned_configuration_count\":8,\"target\":{\"environment_id\":7,\"environment_name\":\"Sandbox\",\"project_id\":1}}}}"
 ```
 
-A second active run receives HTTP 409. Unknown run/report IDs receive HTTP 404. Invalid profile or flag selections receive HTTP 422.
+A second active run receives HTTP 409. Unknown run/report IDs receive HTTP 404. Missing, invalid, or mismatched approval and invalid profile or flag selections receive HTTP 422. The acknowledgement is execution-scope evidence; it is not authentication or proof of identity.
 
 ## Tests
 

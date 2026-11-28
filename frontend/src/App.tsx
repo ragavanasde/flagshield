@@ -11,6 +11,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError, api } from './api'
+import {
+  approvalCanSubmit,
+  approvalScopesMatch,
+  buildApprovalScope,
+} from './approval'
+import { ApprovalDialog } from './components/ApprovalDialog'
 import { ConnectionHeader } from './components/ConnectionHeader'
 import { ReportHistory } from './components/ReportHistory'
 import { ResultsDashboard } from './components/ResultsDashboard'
@@ -21,12 +27,14 @@ import { LatestRequestGate, type FlagStatePhase } from './flagState'
 import type {
   FlagsmithStatus,
   NormalizedFlag,
+  ApprovalScope,
   ReportSummary,
   RiskReport,
   TestRun,
 } from './types'
 
 const CHECKOUT_FLAGS = ['checkout_v2', 'smart_discount', 'express_delivery']
+const TEST_PROFILE = 'checkout'
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message
@@ -48,6 +56,8 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [approvalScope, setApprovalScope] = useState<ApprovalScope | null>(null)
+  const [approvalAcknowledged, setApprovalAcknowledged] = useState(false)
 
   const [report, setReport] = useState<RiskReport | null>(null)
   const [reportLoading, setReportLoading] = useState(false)
@@ -218,6 +228,28 @@ export default function App() {
     [backendAvailable, connection, flagsLoading, selectedFlags.length],
   )
 
+  const currentApprovalScope = useMemo(
+    () => (
+      connection?.connected === true
+        ? buildApprovalScope(
+            TEST_PROFILE,
+            selectedFlags,
+            2 ** selectedFlags.length,
+            connection,
+          )
+        : null
+    ),
+    [connection, selectedFlags],
+  )
+
+  useEffect(() => {
+    if (approvalScope && !approvalScopesMatch(approvalScope, currentApprovalScope)) {
+      setApprovalScope(null)
+      setApprovalAcknowledged(false)
+      setNotice('Approval was cleared because the selected flags, profile, or verified target changed.')
+    }
+  }, [approvalScope, currentApprovalScope])
+
   const toggleFlag = (name: string) => {
     if (runActive) return
     setSelectedFlags((current) =>
@@ -229,15 +261,38 @@ export default function App() {
     )
   }
 
-  const startRun = async () => {
-    if (!canRun || runActive) return
+  const requestApproval = () => {
+    if (!canRun || runActive || !currentApprovalScope) return
+    setApprovalAcknowledged(false)
+    setApprovalScope(currentApprovalScope)
+  }
+
+  const cancelApproval = () => {
+    setApprovalScope(null)
+    setApprovalAcknowledged(false)
+  }
+
+  const startRun = async (approvedScope: ApprovalScope) => {
+    if (
+      !canRun ||
+      runActive ||
+      !approvalCanSubmit(approvedScope, currentApprovalScope, approvalAcknowledged)
+    ) {
+      cancelApproval()
+      return
+    }
+    cancelApproval()
     setSubmitting(true)
     connectionRequestGate.current.invalidate()
     setFlagStatePhase('pre_run')
     setRunError(null)
     setReportError(null)
     try {
-      const started = await api.startRun('checkout', selectedFlags)
+      const started = await api.startRun(
+        approvedScope.profile,
+        approvedScope.selected_flags,
+        { acknowledged: true, scope: approvedScope },
+      )
       setRun(started)
       setReport(null)
       setActiveRunId(started.run_id)
@@ -332,7 +387,7 @@ export default function App() {
               error={flagsError}
               flagStatePhase={flagStatePhase}
               onToggle={toggleFlag}
-              onRun={() => void startRun()}
+              onRun={requestApproval}
             />
             <RunProgress run={run} pollingError={runError} />
           </Box>
@@ -363,6 +418,15 @@ export default function App() {
         autoHideDuration={5000}
         onClose={() => setNotice(null)}
         message={notice}
+      />
+      <ApprovalDialog
+        scope={approvalScope}
+        acknowledged={approvalAcknowledged}
+        onAcknowledgedChange={setApprovalAcknowledged}
+        onCancel={cancelApproval}
+        onApprove={() => {
+          if (approvalScope) void startRun(approvalScope)
+        }}
       />
     </Box>
   )

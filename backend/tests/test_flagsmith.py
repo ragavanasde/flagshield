@@ -63,6 +63,7 @@ def test_successful_connection() -> None:
 
     assert result == {
         "connected": True,
+        "environment_id": 7,
         "project_id": 1,
         "environment": "Sandbox",
     }
@@ -196,7 +197,12 @@ def test_fastapi_endpoints_return_sanitized_data() -> None:
         settings = settings()
 
         async def connection_status(self) -> dict[str, object]:
-            return {"connected": True, "project_id": 1, "environment": "Sandbox"}
+            return {
+                "connected": True,
+                "environment_id": 7,
+                "project_id": 1,
+                "environment": "Sandbox",
+            }
 
         async def normalized_flags(self) -> list[dict[str, object]]:
             return [
@@ -223,6 +229,7 @@ def test_fastapi_endpoints_return_sanitized_data() -> None:
     assert status_response.status_code == 200
     assert status_response.json() == {
         "connected": True,
+        "environment_id": 7,
         "project_id": 1,
         "environment": "Sandbox",
     }

@@ -93,13 +93,9 @@ PROFILES: dict[str, TestProfile] = {
 }
 ```
 
-The backend API can then start it without changing the generic engine:
+The backend API can then start it without changing the generic engine. The request must include the same explicit approval structure documented in the README, with `profile` set to `inventory`, the selected flag list and count set to `bulk_pricing` and `2`, and target identifiers copied from the freshly verified status response.
 
-```cmd
-curl -X POST http://127.0.0.1:8080/api/tests/run -H "Content-Type: application/json" -d "{\"profile\":\"inventory\",\"flags\":[\"bulk_pricing\"]}"
-```
-
-The current dashboard always submits `checkout`; use the API for another registered profile unless dashboard profile selection is deliberately implemented later.
+The current dashboard always submits `checkout`; a future dashboard profile selector must invalidate and rebuild approval whenever the profile changes.
 
 ## What the engine supplies
 

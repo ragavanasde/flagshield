@@ -9,7 +9,12 @@ from collections.abc import Awaitable, Callable
 from backend.app.checkout_profile import get_profile
 from backend.app.config import FlagsmithSettings
 from backend.app.flagsmith import FlagsmithClient
-from backend.app.engine import CombinationTestEngine, TestRun, create_test_run
+from backend.app.engine import (
+    ApprovalEvidence,
+    CombinationTestEngine,
+    TestRun,
+    create_test_run,
+)
 from backend.app.profiles import TestProfile
 
 
@@ -43,9 +48,14 @@ class RunRegistry:
         self._active_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
 
-    async def start(self, profile_name: str, flags: list[str]) -> TestRun:
+    async def start(
+        self,
+        profile_name: str,
+        flags: list[str],
+        approval: ApprovalEvidence,
+    ) -> TestRun:
         profile = get_profile(profile_name)
-        run = create_test_run(profile, flags)
+        run = create_test_run(profile, flags, approval)
         async with self._lock:
             if self._active_task is not None and not self._active_task.done():
                 raise ConcurrentRunError("A test run is already active.")

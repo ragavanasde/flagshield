@@ -208,6 +208,40 @@ export function ResultsDashboard({ report, loading, error }: ResultsDashboardPro
 
       <Card>
         <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+          <Typography variant="overline" color="primary.light">Developer productivity</Typography>
+          <Typography variant="h2" mb={1.5}>Automated execution evidence</Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '180px 180px minmax(0, 1fr)' }, gap: 2 }}>
+            <Box>
+              <Typography variant="caption" color="text.secondary">Configurations executed automatically</Typography>
+              <Typography variant="h1">{report.counts.executed}</Typography>
+            </Box>
+            <Box>
+              <Typography variant="caption" color="text.secondary">Measured execution duration</Typography>
+              <Typography variant="h1">{formatDuration(report.execution_duration_ms)}</Typography>
+            </Box>
+            <Box>
+              <Typography variant="caption" color="text.secondary">Manual work replaced</Typography>
+              <Typography variant="body2">
+                Enumerating combinations, temporarily toggling selected flags, checking evaluated states,
+                calling the application, evaluating assertions, restoring original values, verifying
+                restoration, and compiling release evidence.
+              </Typography>
+            </Box>
+          </Box>
+          {report.approval && (
+            <Alert severity="info" sx={{ mt: 2 }}>
+              Approved scope acknowledged by the server at {new Date(report.approval.acknowledged_at).toLocaleString()}:
+              {' '}{report.approval.scope.profile}, {report.approval.scope.selected_flags.join(', ')},
+              {' '}{report.approval.scope.planned_configuration_count} combinations,
+              {' '}Project {report.approval.scope.target.project_id} / {report.approval.scope.target.environment_name}.
+              No user identity is asserted by this record.
+            </Alert>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={2} alignItems={{ sm: 'flex-start' }}>
             <Box>
               <Typography variant="overline" color="primary.light">Release recommendation</Typography>

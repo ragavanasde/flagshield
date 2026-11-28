@@ -127,6 +127,7 @@ class FlagsmithClient:
         environment = await self.verify_environment()
         return {
             "connected": True,
+            "environment_id": environment.id,
             "project_id": environment.project_id,
             "environment": environment.name,
         }

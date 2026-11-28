@@ -46,6 +46,7 @@ class RiskReport:
     profile: str
     started_at: str | None
     completed_at: str | None
+    approval: dict[str, Any] | None
     verified_environment: dict[str, int | str] | None
     selected_flags: tuple[str, ...]
     planned_configurations: int
@@ -70,6 +71,7 @@ class RiskReport:
             "profile": self.profile,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
+            "approval": self.approval,
             "verified_environment": self.verified_environment,
             "selected_flags": list(self.selected_flags),
             "counts": {
@@ -346,6 +348,28 @@ def _evidence_issues(run: TestRun) -> list[str]:
         ):
             issues.append("Verified environment evidence is invalid.")
 
+    if run.approval is None:
+        issues.append("Explicit approval evidence is missing.")
+    else:
+        approval = run.approval
+        scope = approval.scope
+        try:
+            datetime.fromisoformat(approval.acknowledged_at)
+        except ValueError:
+            issues.append("Approval acknowledgement time is invalid.")
+        if (
+            scope.profile != run.profile
+            or scope.selected_flags != tuple(run.selected_flags)
+            or scope.planned_configuration_count != run.planned_configuration_count
+        ):
+            issues.append("Approval evidence does not match the executed scope.")
+        if run.verified_environment is not None and (
+            scope.target.environment_id != run.verified_environment.get("id")
+            or scope.target.environment_name != run.verified_environment.get("name")
+            or scope.target.project_id != run.verified_environment.get("project_id")
+        ):
+            issues.append("Approval evidence does not match the verified environment.")
+
     if run.status == "passed" and (
         run.failed_count or run.errored_count or run.untested_count
     ):
@@ -462,6 +486,7 @@ def build_risk_report(run: TestRun) -> RiskReport:
         profile=run.profile,
         started_at=run.started_at,
         completed_at=run.completed_at,
+        approval=run.approval.to_dict() if run.approval is not None else None,
         verified_environment=run.verified_environment,
         selected_flags=tuple(run.selected_flags),
         planned_configurations=run.planned_configuration_count,

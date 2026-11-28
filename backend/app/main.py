@@ -3,7 +3,8 @@
 import re
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
@@ -19,7 +20,13 @@ from backend.app.flagsmith import (
     FlagsmithUnavailableError,
     flagsmith_client_dependency,
 )
-from backend.app.engine import FlagSelectionError
+from backend.app.engine import (
+    ApprovalEvidence,
+    ApprovedExecutionScope,
+    ApprovedTarget,
+    FlagSelectionError,
+    generate_boolean_combinations,
+)
 from backend.app.runs import ConcurrentRunError, RunRegistry
 from backend.app.reports import build_risk_report, export_risk_report_json
 
@@ -135,6 +142,31 @@ class TestRunRequest(BaseModel):
 
     profile: str = Field(min_length=1)
     flags: list[str] = Field(min_length=1, max_length=6)
+    approval: "ApprovalAcknowledgement"
+
+
+class ApprovalTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    environment_id: int = Field(gt=0)
+    environment_name: str = Field(min_length=1)
+    project_id: int = Field(gt=0)
+
+
+class ApprovalScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str = Field(min_length=1)
+    selected_flags: list[str] = Field(min_length=1, max_length=6)
+    planned_configuration_count: int = Field(gt=0)
+    target: ApprovalTarget
+
+
+class ApprovalAcknowledgement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    acknowledged: Literal[True]
+    scope: ApprovalScope
 
 
 def run_registry_dependency() -> RunRegistry:
@@ -148,10 +180,39 @@ RunRegistryDependency = Annotated[RunRegistry, Depends(run_registry_dependency)]
 async def start_test_run(
     request: TestRunRequest,
     registry: RunRegistryDependency,
+    client: FlagsmithClientDependency,
 ) -> dict[str, object]:
     """Start one managed local combination run and return its polling record."""
     try:
-        run = await registry.start(request.profile, request.flags)
+        planned_count = len(generate_boolean_combinations(request.flags))
+        verified = await client.verify_environment()
+        scope = request.approval.scope
+        if (
+            scope.profile != request.profile
+            or scope.selected_flags != request.flags
+            or scope.planned_configuration_count != planned_count
+            or scope.target.environment_id != verified.id
+            or scope.target.environment_name != verified.name
+            or scope.target.project_id != verified.project_id
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Approval acknowledgement does not match the requested execution scope and verified Sandbox target.",
+            )
+        approval = ApprovalEvidence(
+            acknowledged_at=datetime.now(UTC).isoformat(),
+            scope=ApprovedExecutionScope(
+                profile=request.profile,
+                selected_flags=tuple(request.flags),
+                planned_configuration_count=planned_count,
+                target=ApprovedTarget(
+                    environment_id=verified.id,
+                    environment_name=verified.name,
+                    project_id=verified.project_id,
+                ),
+            ),
+        )
+        run = await registry.start(request.profile, request.flags, approval)
     except ConcurrentRunError as exc:
         raise HTTPException(status_code=409, detail="A test run is already active.") from exc
     except (FlagSelectionError, ValueError) as exc:

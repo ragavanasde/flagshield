@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  ApprovalAcknowledgement,
   FlagsResponse,
   FlagsmithStatus,
   HealthResponse,
@@ -62,12 +63,17 @@ export const api = {
     requestJson<FlagsmithStatus>('/api/flagsmith/status', { signal }),
   flags: (signal?: AbortSignal) =>
     requestJson<FlagsResponse>('/api/flagsmith/flags', { signal }),
-  startRun: (profile: string, flags: string[], signal?: AbortSignal) =>
+  startRun: (
+    profile: string,
+    flags: string[],
+    approval: ApprovalAcknowledgement,
+    signal?: AbortSignal,
+  ) =>
     requestJson<TestRun>('/api/tests/run', {
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile, flags }),
+      body: JSON.stringify({ profile, flags, approval }),
     }),
   run: (runId: string, signal?: AbortSignal) =>
     requestJson<TestRun>(`/api/tests/runs/${encodeURIComponent(runId)}`, {

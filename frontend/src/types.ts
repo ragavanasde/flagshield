@@ -25,8 +25,32 @@ export interface HealthResponse {
 
 export interface FlagsmithStatus {
   connected: boolean
+  environment_id: number
   project_id: number
   environment: string
+}
+
+export interface ApprovalTarget {
+  environment_id: number
+  environment_name: string
+  project_id: number
+}
+
+export interface ApprovalScope {
+  profile: string
+  selected_flags: string[]
+  planned_configuration_count: number
+  target: ApprovalTarget
+}
+
+export interface ApprovalAcknowledgement {
+  acknowledged: true
+  scope: ApprovalScope
+}
+
+export interface ApprovalEvidence {
+  acknowledged_at: string
+  scope: ApprovalScope
 }
 
 export interface NormalizedFlag {
@@ -82,6 +106,7 @@ export interface TestRun {
   status: RunStatus
   started_at: string | null
   completed_at: string | null
+  approval: ApprovalEvidence | null
   verified_environment: VerifiedEnvironment | null
   selected_flags: string[]
   planned_configuration_count: number
@@ -142,6 +167,7 @@ export interface RiskReport {
   profile: string
   started_at: string | null
   completed_at: string | null
+  approval: ApprovalEvidence | null
   verified_environment: VerifiedEnvironment | null
   selected_flags: string[]
   counts: ReportCounts

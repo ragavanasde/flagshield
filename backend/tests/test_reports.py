@@ -16,6 +16,7 @@ from backend.app.engine import (
     TestRun as EngineTestRun,
     create_test_run,
 )
+from backend.app.flagsmith import flagsmith_client_dependency
 from backend.app.main import app, run_registry_dependency
 from backend.app.reports import (
     analyze_flag_interactions,
@@ -23,6 +24,11 @@ from backend.app.reports import (
     recommend_release,
 )
 from backend.app.runs import RunRegistry
+from backend.tests.approval_helpers import (
+    StubApprovalClient,
+    approval_evidence,
+    approved_request,
+)
 
 
 def completed_run(
@@ -30,11 +36,13 @@ def completed_run(
     *,
     fails_when: Callable[[dict[str, bool]], bool] | None = None,
 ) -> EngineTestRun:
-    run = create_test_run(CHECKOUT_PROFILE, flags)
+    run = create_test_run(
+        CHECKOUT_PROFILE, flags, approval_evidence(flags, profile="generic-profile")
+    )
     run.profile = "generic-profile"
     run.started_at = "2026-01-01T00:00:00+00:00"
     run.completed_at = "2026-01-01T00:00:01+00:00"
-    run.verified_environment = {"id": 3, "name": "Sandbox", "project_id": 1}
+    run.verified_environment = {"id": 7, "name": "Sandbox", "project_id": 1}
     run.restoration = RestorationStatus(attempted=True, verified=True)
     for result in run.configurations:
         failed = fails_when(result.configuration) if fails_when else False
@@ -108,6 +116,14 @@ def test_inconsistent_counts_and_evidence_are_inconclusive() -> None:
     recommendation = recommend_release(run)
     assert recommendation.decision == "INCONCLUSIVE"
     assert any("planned count" in reason for reason in recommendation.reasons)
+
+
+def test_mismatched_report_approval_evidence_is_inconclusive() -> None:
+    run = completed_run(["alpha"])
+    run.approval = approval_evidence(["different"], profile="generic-profile")
+    recommendation = recommend_release(run)
+    assert recommendation.decision == "INCONCLUSIVE"
+    assert any("Approval evidence does not match" in reason for reason in recommendation.reasons)
 
 
 def test_single_flag_interaction_and_contrast() -> None:
@@ -193,6 +209,19 @@ def test_report_contains_coverage_differences_and_duration() -> None:
     assert report["observed_configuration_coverage"] == 1.0
     assert report["observed_application_failure_rate"] == 0.5
     assert report["execution_duration_ms"] == 1000.0
+    assert report["approval"] == {
+        "acknowledged_at": "2026-01-01T00:00:00+00:00",
+        "scope": {
+            "profile": "generic-profile",
+            "selected_flags": ["alpha"],
+            "planned_configuration_count": 2,
+            "target": {
+                "environment_id": 7,
+                "environment_name": "Sandbox",
+                "project_id": 1,
+            },
+        },
+    }
     failed = next(item for item in report["configuration_evidence"] if item["status"] == "failed")
     assert failed["assertions"][0]["difference"] == -20
     assert report["verified_environment"]["name"] == "Sandbox"
@@ -202,7 +231,6 @@ def test_report_api_listing_detail_export_pending_and_unknown() -> None:
     async def executor(run, _profile):
         completed = completed_run(run.selected_flags)
         completed.run_id = run.run_id
-        run.profile = completed.profile
         run.started_at = completed.started_at
         run.completed_at = completed.completed_at
         run.verified_environment = completed.verified_environment
@@ -213,11 +241,12 @@ def test_report_api_listing_detail_export_pending_and_unknown() -> None:
 
     registry = RunRegistry(executor=executor)
     app.dependency_overrides[run_registry_dependency] = lambda: registry
+    app.dependency_overrides[flagsmith_client_dependency] = StubApprovalClient
     try:
         with TestClient(app) as client:
             started = client.post(
                 "/api/tests/run",
-                json={"profile": "checkout", "flags": ["checkout_v2"]},
+                json=approved_request(["checkout_v2"]),
             )
             assert started.status_code == 202
             run_id = started.json()["run_id"]
@@ -244,6 +273,10 @@ def test_report_api_listing_detail_export_pending_and_unknown() -> None:
                 f'attachment; filename="flagshield-report-{run_id}.json"'
             )
             assert exported.json() == detail
+            assert exported.json()["approval"]["scope"]["selected_flags"] == [
+                "checkout_v2"
+            ]
+            assert exported.json()["approval"]["acknowledged_at"]
 
             assert client.get("/api/reports/missing").status_code == 404
             assert client.get("/api/reports/missing/export").status_code == 404
@@ -258,11 +291,12 @@ def test_unfinished_run_report_is_pending() -> None:
 
     registry = RunRegistry(executor=executor)
     app.dependency_overrides[run_registry_dependency] = lambda: registry
+    app.dependency_overrides[flagsmith_client_dependency] = StubApprovalClient
     try:
         with TestClient(app) as client:
             started = client.post(
                 "/api/tests/run",
-                json={"profile": "checkout", "flags": ["checkout_v2"]},
+                json=approved_request(["checkout_v2"]),
             )
             run_id = started.json()["run_id"]
             report = client.get(f"/api/reports/{run_id}")

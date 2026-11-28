@@ -111,6 +111,38 @@ class RestorationStatus:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class ApprovedTarget:
+    environment_id: int
+    environment_name: str
+    project_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovedExecutionScope:
+    profile: str
+    selected_flags: tuple[str, ...]
+    planned_configuration_count: int
+    target: ApprovedTarget
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalEvidence:
+    acknowledged_at: str
+    scope: ApprovedExecutionScope
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "acknowledged_at": self.acknowledged_at,
+            "scope": {
+                "profile": self.scope.profile,
+                "selected_flags": list(self.scope.selected_flags),
+                "planned_configuration_count": self.scope.planned_configuration_count,
+                "target": asdict(self.scope.target),
+            },
+        }
+
+
 @dataclass(slots=True)
 class TestRun:
     run_id: str
@@ -118,6 +150,7 @@ class TestRun:
     selected_flags: list[str]
     planned_configuration_count: int
     configurations: list[ConfigurationResult]
+    approval: ApprovalEvidence | None = None
     status: OverallStatus = "pending"
     started_at: str | None = None
     completed_at: str | None = None
@@ -152,6 +185,7 @@ class TestRun:
             "status": self.status,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
+            "approval": self.approval.to_dict() if self.approval is not None else None,
             "verified_environment": self.verified_environment,
             "selected_flags": self.selected_flags,
             "planned_configuration_count": self.planned_configuration_count,
@@ -166,7 +200,11 @@ class TestRun:
         }
 
 
-def create_test_run(profile: TestProfile, flags: list[str]) -> TestRun:
+def create_test_run(
+    profile: TestProfile,
+    flags: list[str],
+    approval: ApprovalEvidence | None = None,
+) -> TestRun:
     combinations = generate_boolean_combinations(flags)
     return TestRun(
         run_id=uuid4().hex,
@@ -174,6 +212,7 @@ def create_test_run(profile: TestProfile, flags: list[str]) -> TestRun:
         selected_flags=list(flags),
         planned_configuration_count=len(combinations),
         configurations=[ConfigurationResult(dict(item)) for item in combinations],
+        approval=approval,
     )
 
 
@@ -241,6 +280,16 @@ class CombinationTestEngine:
                         "name": environment.name,
                         "project_id": environment.project_id,
                     }
+                    if run.approval is not None:
+                        approved_target = run.approval.scope.target
+                        if (
+                            approved_target.environment_id != environment.id
+                            or approved_target.environment_name != environment.name
+                            or approved_target.project_id != environment.project_id
+                        ):
+                            raise ApplicationInfrastructureError(
+                                "The verified Sandbox target no longer matches the approved execution scope."
+                            )
                     try:
                         async with asyncio.timeout(self.execution_timeout_seconds):
                             for active_index, result in enumerate(run.configurations):
@@ -282,7 +331,7 @@ class CombinationTestEngine:
             run.failure_reason = "The test run was cancelled."
             run.completed_at = _utc_now()
             raise
-        except (FlagsmithError, ValueError) as exc:
+        except (FlagsmithError, ApplicationInfrastructureError, ValueError) as exc:
             run.status = "errored"
             run.failure_reason = _sanitized_infrastructure_reason(exc)
         except Exception as exc:  # Defensive task boundary; never leak raw errors.

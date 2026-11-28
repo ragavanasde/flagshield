@@ -38,10 +38,12 @@ sequenceDiagram
     participant FS as Flagsmith Sandbox
     participant APP as Demo application
 
-    UI->>API: POST /api/tests/run
-    API->>API: Validate profile, 1-6 unique flags, exclusivity
+    UI->>UI: Present exact scope and require explicit approval
+    UI->>API: POST /api/tests/run + acknowledgement
+    API->>FS: Verify approved environment identity
+    API->>API: Validate exact scope, profile, 1-6 unique flags, exclusivity
     API-->>UI: 202 + run_id
-    API->>FS: Verify environment name/project
+    API->>FS: Verify environment name/project and recheck approved identity
     API->>FS: Capture feature-state snapshot
     API->>FS: Verify original evaluated values
     loop Every Boolean configuration, sequentially
@@ -82,6 +84,8 @@ The internal client sends only environment-specific feature-state `PATCH` reques
 ```
 
 There is no public general-purpose mutation endpoint. The engine writes through `sandbox_execution_session`, which owns the snapshot, process-local guard, and restoration path.
+
+The run endpoint requires an explicit acknowledgement bound to the exact profile, ordered flag selection, planned configuration count, environment ID/name, and project ID. This record is evidence of the accepted execution scope, not authentication or proof of a person's identity.
 
 ### Trusted application targets
 

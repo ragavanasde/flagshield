@@ -11,6 +11,9 @@ import pytest
 
 from backend.app.checkout_profile import CHECKOUT_PROFILE, expected_payable_total
 from backend.app.engine import (
+    ApprovalEvidence,
+    ApprovedExecutionScope,
+    ApprovedTarget,
     CombinationTestEngine,
     DEFAULT_APPLICATION_REQUEST_TIMEOUT_SECONDS,
     FlagSelectionError,
@@ -94,6 +97,7 @@ async def execute(
     fake: ThreeFlagFlagsmith | None = None,
     application_handler: Any | None = None,
     profile: AppTestProfile = CHECKOUT_PROFILE,
+    approval: ApprovalEvidence | None = None,
 ):
     fake = fake or ThreeFlagFlagsmith()
     flag_transport = httpx.MockTransport(fake.handler)
@@ -107,7 +111,7 @@ async def execute(
         httpx.AsyncClient(transport=app_transport) as app_http,
     ):
         client = FlagsmithClient(settings(), http_client=flags_http)
-        run = create_test_run(profile, flags)
+        run = create_test_run(profile, flags, approval)
         await CombinationTestEngine(
             client,
             app_http,
@@ -143,6 +147,29 @@ def test_unknown_flag_stops_before_mutation() -> None:
     assert run.executed_configuration_count == 0
     assert run.untested_count == 2
     assert fake.patch_requests == []
+
+
+def test_changed_target_is_rejected_before_any_mutation() -> None:
+    flags = ["checkout_v2"]
+    approval = ApprovalEvidence(
+        acknowledged_at="2026-01-01T00:00:00+00:00",
+        scope=ApprovedExecutionScope(
+            profile="checkout",
+            selected_flags=tuple(flags),
+            planned_configuration_count=2,
+            target=ApprovedTarget(
+                environment_id=99,
+                environment_name="Sandbox",
+                project_id=1,
+            ),
+        ),
+    )
+    run, fake = asyncio.run(execute(flags, approval=approval))
+    assert run.status == "errored"
+    assert run.executed_configuration_count == 0
+    assert "no longer matches" in (run.failure_reason or "")
+    assert fake.patch_requests == []
+    assert run.restoration.verified is True
 
 
 def test_expected_checkout_value_is_independent_and_uses_evaluated_states() -> None:
