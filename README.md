@@ -9,6 +9,8 @@
 
 FlagShield is a local release-safety tool for finding application regressions caused by feature-flag combinations before those combinations reach Production. It was built for Toggle Wars 2026, Track 03: Build on Open Source Flagsmith, and strengthened for Track 02: AI Agents and Feature Flags.
 
+An HTTP 200 can still hide a wrong checkout total or silently lost data. FlagShield tests flag interactions against independent business assertions, requires a human to approve the exact temporary Sandbox scope, and verifies restoration through both its backend and the official Flagsmith CLI.
+
 FlagShield temporarily applies every Boolean combination of selected flags in a verified Flagsmith `Sandbox`, sends a trusted server-defined request to the application under test, evaluates independent assertions, restores the original flag states, and produces an evidence-based release recommendation.
 
 > FlagShield is a local MVP. It is not an internet-facing control plane, does not deploy software, and never modifies Development or Production.
@@ -108,7 +110,7 @@ flowchart LR
     API --> Engine[Combination engine]
     Engine -->|Verified reads and guarded PATCH| FSM[Flagsmith OSS<br/>127.0.0.1:8000]
     Engine -->|Fresh evaluated states| FSM
-    Engine -->|Trusted profile request| Demo[Checkout demo<br/>127.0.0.1:8082]
+    Engine -->|Trusted profile request| Demo[Demo application<br/>checkout + data pipeline<br/>127.0.0.1:8082]
     Demo -->|Environment-key evaluation| FSM
     Engine -->|Assertions + restoration evidence| Registry
 ```
@@ -161,6 +163,8 @@ Run only in a human-controlled interactive terminal:
 
 The client discovers through the official CLI, cross-checks the FlagShield API, displays the exact plan, accepts only a personally entered `APPROVE`, submits the scoped challenge, polls within a deadline, exports JSON, and compares the complete pre/post CLI state map.
 
+Use `plan` while reviewing a release candidate, then run the displayed scope in a developer-controlled terminal only after ordinary build and test gates pass. Normal CI must not invoke `run`: there is no unattended approval or `--yes` bypass. Treat exit 0 as evidence only for the tested scope, exit 1 as a release block, exit 2 as an operational or restoration problem requiring investigation, and exit 3 as no release decision. Preserve the JSON export with the release evidence when policy permits.
+
 | Exit | Meaning |
 | ---: | --- |
 | `0` | PASS with backend and CLI restoration verified |
@@ -172,7 +176,7 @@ Any client or agent failure is non-success. Errors are sanitized and never inclu
 
 ### Agent Skill installation and invocation
 
-Codex discovers repository skills from `.agents/skills` while working in this repository. Start a new Codex session after checkout if the skill does not appear, then invoke it explicitly:
+The repository already installs the skill at `.agents/skills/flagshield-release-safety`; no package download is required. Codex discovers repository skills from `.agents/skills` while working in this repository. Start a new Codex session after checkout if the skill does not appear, then invoke it explicitly:
 
 ```text
 $flagshield-release-safety Check whether checkout_v2 and smart_discount are safe to release using the checkout profile.
@@ -197,6 +201,8 @@ The final approved BLOCK scenario kept one Agent Skill workflow active while the
 M16 reused the same approval, combination engine, assertion, reporting, interaction analysis, and restoration paths for a deterministic synthetic data pipeline. Approved run `1e3d5293fc284a568ff30f6718a88a89` selected `incremental_load` and `schema_validation`: all four configurations passed in 30.635 seconds and produced a **PASS** recommendation. Approved run `e109fd74f65a4154b0c68db4b36c9fb1` selected all three data-pipeline flags: eight configurations executed in 81.994 seconds, six passed, two failed, none errored, and the recommendation was **BLOCK**.
 
 Both failures required `incremental_load=ON` and `deduplication=ON`, independently of `schema_validation`. The defective implementation returned three records instead of four, omitted record `103`, and left `acct-1` as `pending` instead of the independently expected `active`; no duplicate records were reported. Backend restoration was verified after both runs, and the official CLI independently confirmed the selected Sandbox flags returned to OFF. The ignored local exports are `artifacts/flagshield-data-pipeline-safe.json` and `artifacts/flagshield-data-pipeline-unsafe.json`.
+
+Across the four sanitized release-client scenarios, FlagShield executed 24 configurations, detected four intentional application regressions, recorded zero infrastructure errors, and independently verified restoration after every run. See [docs/example-reports.md](docs/example-reports.md) for minimal expected/actual evidence derived from those live exports; raw local artifacts remain ignored.
 
 For a concise demo recording, capture one continuous terminal session: invoke the Agent Skill for read-only discovery and a plan; show that it stops for a human decision; run the displayed client command in a human-controlled terminal; personally type `APPROVE`; show the configuration count, measured duration, recommendation, export path, backend restoration result, and official-CLI pre/post comparison. Keep `.env`, command history containing credentials, and all credential-bearing process environments out of frame. A BLOCK demo should also show the two assertion failures and the ranked `checkout_v2=ON` plus `smart_discount=ON` interaction; it must finish by showing restoration, not by leaving the flags in a test configuration.
 
@@ -260,7 +266,7 @@ Use a local Flagsmith OSS organisation and project dedicated to evaluation or de
 
 ### 2. Create the required demo flags
 
-Create these project features as standard Boolean flags, with environment-level states available in Sandbox:
+Create these project features as standard Boolean flags with **Enabled by default** cleared, so all six default to OFF:
 
 | Feature name | Type | Purpose |
 | --- | --- | --- |
@@ -271,7 +277,7 @@ Create these project features as standard Boolean flags, with environment-level 
 | `deduplication` | Standard Boolean | Enables pipeline deduplication, including the intentional interaction defect |
 | `schema_validation` | Standard Boolean | Enables deterministic input-schema checks |
 
-Their initial ON/OFF values may vary. FlagShield snapshots the actual starting values and restores those same values after a run.
+Flagsmith creates features at project scope. Provisioning therefore creates an OFF feature state in every existing project environment, including Development and Production; that one-time structural effect is different from toggling a flag ON. Review it explicitly, never enable the demo flags in those environments, and do not point FlagShield at them. During a run FlagShield snapshots only the verified Sandbox's actual starting values and restores those same values.
 
 ### 3. Obtain the two keys
 
@@ -346,7 +352,7 @@ Open `http://127.0.0.1:5173`. API documentation is available locally at `http://
 1. Confirm the header shows the backend online and Flagsmith verified for Sandbox.
 2. Review the dynamically discovered Boolean flags and their current verified states.
 3. Select 1-6 flags. Selection controls coverage; it does not toggle flags immediately.
-4. Select all three checkout flags for the verified eight-configuration demonstration.
+4. Choose `checkout` or `data_pipeline`, then select only flags belonging to that profile. Select all three profile flags for its verified eight-configuration BLOCK demonstration.
 5. Choose **Run analysis**.
 6. Review the complete approved scope, check the explicit authorization box, and choose **Approve and run**. Cancel closes the dialog without starting a run or mutating flags.
 7. Watch measured configuration progress. During execution, the UI labels previous values as pre-run states and does not claim temporary values are current.
@@ -374,7 +380,7 @@ For `n` selected flags, the engine generates `2^n` configurations with OFF befor
 
 Application requests have a 12-second timeout. The execution phase has a 90-second deadline inside a 120-second overall budget, reserving 30 seconds for restoration.
 
-## Independent assertions and the demo defect
+## Independent assertions and the demo defects
 
 The demo pricing component correctly applies a 10% smart discount. Its intentionally defective checkout-v2 component applies the same discount a second time when `checkout_v2` and `smart_discount` are both ON.
 
@@ -385,6 +391,8 @@ expected = subtotal - floor(10% discount when enabled) + 100 express charge when
 ```
 
 This independence lets FlagShield identify semantically incorrect HTTP 200 responses rather than reproducing the application's bug in its oracle.
+
+The data-pipeline profile uses deterministic synthetic records. Its intentionally defective path deduplicates incremental updates by entity ID when `incremental_load` and `deduplication` are both ON, silently dropping valid update record `103`. The independent profile oracle checks record count, unique IDs, updated values, missing IDs, and duplicates without importing the pipeline implementation.
 
 ## Recommendation semantics
 
@@ -422,6 +430,12 @@ See [docs/custom-profiles.md](docs/custom-profiles.md) for a practical profile e
 The dashboard and release-safety client are the supported approval clients. They request a server-verified plan, show it to the developer, and return its challenge plus an exact acknowledgement only after approval. A challenge expires after five minutes and is consumed once; cancellation creates no run. A second active run receives HTTP 409. Unknown run/report IDs receive HTTP 404. Missing, invalid, expired, replayed, or mismatched approval and invalid profile or flag selections receive HTTP 422. The acknowledgement is execution-scope evidence; it is not authentication or proof of identity.
 
 ## Tests
+
+### GitHub Actions CI
+
+`.github/workflows/ci.yml` validates every push and pull request with minimal `contents: read` permissions and bounded jobs. It installs the pinned Python closure and npm lockfile with dependency caching, runs backend and demo tests, runs frontend tests and TypeScript validation, and builds production assets. The four live-test environment gates are explicitly disabled, so ordinary CI needs no `.env`, Flagsmith credentials, mutation approval, or external application service.
+
+Run the same commands locally before opening a pull request. A local pass validates the workflow commands, but only a completed GitHub Actions run validates the remote runner; this README intentionally has no CI badge until such a run is observed.
 
 ### Normal automated suite
 
@@ -469,6 +483,16 @@ set RUN_FLAGSHIELD_ENGINE_INTEGRATION=1
 
 The four live suites remain opt-in because they use real local services and, except for the read-only connection suite, temporarily mutate the verified Sandbox. Run them only with the explicit approvals described above.
 
+## Troubleshooting
+
+- **Launcher rejects Python, Node, or npm:** use CPython 3.12, Node 22.12 or newer within 22.x, and npm 10.x; recreate `.venv` or run `npm ci` if dependencies are missing.
+- **Flagsmith is unavailable:** confirm the local service is running, the base URL ends in `/api/v1`, and the five ignored `.env` values target the intended project and exact `Sandbox` environment.
+- **A required flag is absent or unsupported:** confirm all six names exist as non-archived standard Boolean project features and are OFF by default.
+- **Port 8080, 8082, or 5173 is occupied:** stop the unrelated process yourself; `start-local.bat` deliberately refuses to terminate it.
+- **Official CLI is not found:** install Flagsmith CLI v2.0.0 or set `FLAGSMITH_CLI_PATH` to the executable without putting credentials on the command line.
+- **Approval is rejected:** request a fresh plan. Challenges expire after five minutes, are single-use, and are invalidated by any profile, flag, count, or target change.
+- **Result is INCONCLUSIVE or restoration is unverified:** do not treat it as a pass. Inspect Sandbox independently with the official CLI before attempting another approved run.
+
 ## Security and operational constraints
 
 - **Sandbox only:** the configured environment must be named exactly `Sandbox` and belong to the configured project.
@@ -484,11 +508,10 @@ The four live suites remain opt-in because they use real local services and, exc
 
 ## Known limitations
 
-- The process-local lock cannot coordinate multiple backend workers, other FlagShield processes, or external writers.
-- An abrupt process/host termination can prevent cleanup from completing; independently inspect Sandbox after such an event.
-- Reports are in memory and disappear when the backend restarts.
-- Approval challenges are in memory and disappear when the backend restarts; a fresh plan is then required.
-- At most six flags can be selected (64 configurations).
+- Reports, approval challenges, and the execution lock are process-local and disappear or lose coordination across backend processes and restarts.
+- Execution assumes exactly one backend worker; the lock cannot coordinate another worker, another FlagShield process, or an external writer.
+- Abrupt process or host termination can interrupt cleanup; independently inspect and restore Sandbox before another run.
+- Each run accepts one to six standard Boolean flags, producing at most 64 configurations.
 - Interaction analysis considers single flags and pairs only.
 - Ranked interactions are observed associations, not proof of causation.
 - Results cover only the selected flags, profile, request input, environment, and execution time.

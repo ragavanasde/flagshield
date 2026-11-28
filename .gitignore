@@ -66,6 +66,10 @@ logs/
 tmp/
 temp/
 
+# Accidental repo-local official CLI binaries
+tools/flagsmith
+tools/flagsmith.exe
+
 # IDE and editor metadata
 .idea/
 .vscode/
