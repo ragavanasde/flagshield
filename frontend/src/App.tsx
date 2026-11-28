@@ -27,7 +27,7 @@ import { LatestRequestGate, type FlagStatePhase } from './flagState'
 import type {
   FlagsmithStatus,
   NormalizedFlag,
-  ApprovalScope,
+  ApprovalChallenge,
   ReportSummary,
   RiskReport,
   TestRun,
@@ -56,7 +56,8 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [approvalScope, setApprovalScope] = useState<ApprovalScope | null>(null)
+  const [approvalPlan, setApprovalPlan] = useState<ApprovalChallenge | null>(null)
+  const [approvalLoading, setApprovalLoading] = useState(false)
   const [approvalAcknowledged, setApprovalAcknowledged] = useState(false)
 
   const [report, setReport] = useState<RiskReport | null>(null)
@@ -217,7 +218,7 @@ export default function App() {
     }
   }, [activeRunId, loadHistory])
 
-  const runActive = activeRunId !== null || submitting
+  const runActive = activeRunId !== null || submitting || approvalLoading
   const canRun = useMemo(
     () =>
       backendAvailable === true &&
@@ -242,9 +243,11 @@ export default function App() {
     [connection, selectedFlags],
   )
 
+  const approvalScope = approvalPlan?.scope ?? null
+
   useEffect(() => {
     if (approvalScope && !approvalScopesMatch(approvalScope, currentApprovalScope)) {
-      setApprovalScope(null)
+      setApprovalPlan(null)
       setApprovalAcknowledged(false)
       setNotice('Approval was cleared because the selected flags, profile, or verified target changed.')
     }
@@ -261,18 +264,32 @@ export default function App() {
     )
   }
 
-  const requestApproval = () => {
+  const requestApproval = async () => {
     if (!canRun || runActive || !currentApprovalScope) return
+    setApprovalLoading(true)
     setApprovalAcknowledged(false)
-    setApprovalScope(currentApprovalScope)
+    setRunError(null)
+    try {
+      const plan = await api.createApproval(TEST_PROFILE, selectedFlags)
+      if (!approvalScopesMatch(plan.scope, currentApprovalScope)) {
+        throw new ApiError('The verified approval plan changed before it could be reviewed.', 409)
+      }
+      setApprovalPlan(plan)
+    } catch (error) {
+      setRunError(errorMessage(error))
+      setApprovalPlan(null)
+    } finally {
+      setApprovalLoading(false)
+    }
   }
 
   const cancelApproval = () => {
-    setApprovalScope(null)
+    setApprovalPlan(null)
     setApprovalAcknowledged(false)
   }
 
-  const startRun = async (approvedScope: ApprovalScope) => {
+  const startRun = async (approvedPlan: ApprovalChallenge) => {
+    const approvedScope = approvedPlan.scope
     if (
       !canRun ||
       runActive ||
@@ -291,7 +308,11 @@ export default function App() {
       const started = await api.startRun(
         approvedScope.profile,
         approvedScope.selected_flags,
-        { acknowledged: true, scope: approvedScope },
+        {
+          acknowledged: true,
+          challenge_id: approvedPlan.challenge_id,
+          scope: approvedScope,
+        },
       )
       setRun(started)
       setReport(null)
@@ -387,7 +408,7 @@ export default function App() {
               error={flagsError}
               flagStatePhase={flagStatePhase}
               onToggle={toggleFlag}
-              onRun={requestApproval}
+              onRun={() => void requestApproval()}
             />
             <RunProgress run={run} pollingError={runError} />
           </Box>
@@ -425,7 +446,7 @@ export default function App() {
         onAcknowledgedChange={setApprovalAcknowledged}
         onCancel={cancelApproval}
         onApprove={() => {
-          if (approvalScope) void startRun(approvalScope)
+          if (approvalPlan) void startRun(approvalPlan)
         }}
       />
     </Box>

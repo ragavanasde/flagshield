@@ -1,6 +1,7 @@
 import type {
   ApiErrorBody,
   ApprovalAcknowledgement,
+  ApprovalChallenge,
   FlagsResponse,
   FlagsmithStatus,
   HealthResponse,
@@ -63,6 +64,13 @@ export const api = {
     requestJson<FlagsmithStatus>('/api/flagsmith/status', { signal }),
   flags: (signal?: AbortSignal) =>
     requestJson<FlagsResponse>('/api/flagsmith/flags', { signal }),
+  createApproval: (profile: string, flags: string[], signal?: AbortSignal) =>
+    requestJson<ApprovalChallenge>('/api/tests/approval', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile, flags }),
+    }),
   startRun: (
     profile: string,
     flags: string[],

@@ -3,13 +3,17 @@
 import re
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.approvals import (
+    ApprovalChallengeError,
+    ApprovalChallengeRegistry,
+)
+from backend.app.checkout_profile import get_profile
 from backend.app.config import ConfigurationError
 from backend.app.flagsmith import (
     EnvironmentVerificationError,
@@ -21,17 +25,17 @@ from backend.app.flagsmith import (
     flagsmith_client_dependency,
 )
 from backend.app.engine import (
-    ApprovalEvidence,
     ApprovedExecutionScope,
     ApprovedTarget,
     FlagSelectionError,
     generate_boolean_combinations,
 )
-from backend.app.runs import ConcurrentRunError, RunRegistry
 from backend.app.reports import build_risk_report, export_risk_report_json
+from backend.app.runs import ConcurrentRunError, RunRegistry
 
 
 run_registry = RunRegistry()
+approval_registry = ApprovalChallengeRegistry()
 
 
 @asynccontextmanager
@@ -44,7 +48,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="FlagShield API",
     description="Test Before You Toggle.",
-    version="0.6.0",
+    version="0.7.0",
     lifespan=lifespan,
 )
 
@@ -166,7 +170,15 @@ class ApprovalAcknowledgement(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     acknowledged: Literal[True]
+    challenge_id: str = Field(min_length=16, max_length=200)
     scope: ApprovalScope
+
+
+class ApprovalPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str = Field(min_length=1)
+    flags: list[str] = Field(min_length=1, max_length=6)
 
 
 def run_registry_dependency() -> RunRegistry:
@@ -176,10 +188,66 @@ def run_registry_dependency() -> RunRegistry:
 RunRegistryDependency = Annotated[RunRegistry, Depends(run_registry_dependency)]
 
 
+def approval_registry_dependency() -> ApprovalChallengeRegistry:
+    return approval_registry
+
+
+ApprovalRegistryDependency = Annotated[
+    ApprovalChallengeRegistry, Depends(approval_registry_dependency)
+]
+
+
+def _approved_scope(
+    profile: str,
+    flags: list[str],
+    planned_count: int,
+    environment_id: int,
+    environment_name: str,
+    project_id: int,
+) -> ApprovedExecutionScope:
+    return ApprovedExecutionScope(
+        profile=profile,
+        selected_flags=tuple(flags),
+        planned_configuration_count=planned_count,
+        target=ApprovedTarget(
+            environment_id=environment_id,
+            environment_name=environment_name,
+            project_id=project_id,
+        ),
+    )
+
+
+@app.post("/api/tests/approval", tags=["tests"])
+async def create_approval_plan(
+    request: ApprovalPlanRequest,
+    approvals: ApprovalRegistryDependency,
+    client: FlagsmithClientDependency,
+) -> dict[str, object]:
+    """Create a short-lived challenge for an exact, verified execution plan."""
+    try:
+        get_profile(request.profile)
+        planned_count = len(generate_boolean_combinations(request.flags))
+        verified = await client.verify_environment()
+        challenge = await approvals.issue(
+            _approved_scope(
+                request.profile,
+                request.flags,
+                planned_count,
+                verified.id,
+                verified.name,
+                verified.project_id,
+            )
+        )
+    except (FlagSelectionError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return challenge.to_dict()
+
+
 @app.post("/api/tests/run", status_code=status.HTTP_202_ACCEPTED, tags=["tests"])
 async def start_test_run(
     request: TestRunRequest,
     registry: RunRegistryDependency,
+    approvals: ApprovalRegistryDependency,
     client: FlagsmithClientDependency,
 ) -> dict[str, object]:
     """Start one managed local combination run and return its polling record."""
@@ -199,23 +267,22 @@ async def start_test_run(
                 status_code=422,
                 detail="Approval acknowledgement does not match the requested execution scope and verified Sandbox target.",
             )
-        approval = ApprovalEvidence(
-            acknowledged_at=datetime.now(UTC).isoformat(),
-            scope=ApprovedExecutionScope(
-                profile=request.profile,
-                selected_flags=tuple(request.flags),
-                planned_configuration_count=planned_count,
-                target=ApprovedTarget(
-                    environment_id=verified.id,
-                    environment_name=verified.name,
-                    project_id=verified.project_id,
-                ),
-            ),
+        approved_scope = _approved_scope(
+            request.profile,
+            request.flags,
+            planned_count,
+            verified.id,
+            verified.name,
+            verified.project_id,
+        )
+        approval = await approvals.consume(
+            request.approval.challenge_id,
+            approved_scope,
         )
         run = await registry.start(request.profile, request.flags, approval)
     except ConcurrentRunError as exc:
         raise HTTPException(status_code=409, detail="A test run is already active.") from exc
-    except (FlagSelectionError, ValueError) as exc:
+    except (ApprovalChallengeError, FlagSelectionError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return run.to_dict()
 

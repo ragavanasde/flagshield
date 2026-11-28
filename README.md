@@ -29,9 +29,15 @@ FlagShield closes that evidence gap by:
 
 FlagShield is a deterministic developer automation tool, not an LLM-powered agent. It uses genuine Flagsmith Management API and Flags API operations to discover Boolean features, plan exhaustive configurations, temporarily apply each selected Sandbox state, and verify the evaluated result.
 
-Before any execution request is sent, the dashboard presents the verified Sandbox and project identifiers, selected flags, profile, planned combination count, temporary operations, independent assertions, restoration behavior, and Production/Development protections. The developer must check an explicit authorization box and choose **Approve and run**. The backend rejects missing, false, stale, or mismatched acknowledgements, binds the accepted acknowledgement to the exact scope, and checks the approved environment identity again immediately before mutation. The report and JSON export retain that scope and the server-recorded acknowledgement time without claiming a user identity.
+Before any execution request is sent, the dashboard presents the verified Sandbox and project identifiers, selected flags, profile, planned combination count, temporary operations, independent assertions, restoration behavior, and Production/Development protections. The developer must check an explicit authorization box and choose **Approve and run**. The backend rejects missing, false, expired, replayed, or mismatched acknowledgements using a five-minute, one-use challenge bound to the exact scope, then checks the approved environment identity again immediately before mutation. The report and JSON export retain that scope and the server-recorded acknowledgement time without claiming a user identity.
 
 The engine detects application regressions with independent assertions, gives a clear PASS/BLOCK/INCONCLUSIVE recommendation, and verifies restoration of the original Sandbox values. It reports the actual number of configurations executed and measured duration. This replaces manual combination enumeration, repeated flag toggles, state checks, application calls, assertion comparison, restoration checks, and evidence collation; it does not invent time or financial savings.
+
+## Track 04 — Flagsmith Agent Skill
+
+The repository includes the reusable `$flagshield-release-safety` Agent Skill under `.agents/skills/flagshield-release-safety`. It follows the Agent Skills format and current Codex repository discovery convention. The skill makes the official Flagsmith CLI an essential independent observer: it verifies project ownership, exact Sandbox identity, supported Boolean types, and evaluated pre-run states; FlagShield retains all guarded mutation and testing responsibility; then the CLI independently verifies restoration.
+
+The workflow plans first, stops for a human decision, and has no unattended `--yes` path. A coding agent must never type or pipe `APPROVE`; the human must enter it in the interactive client. Changed or expired scope requires a fresh plan and approval.
 
 ## Why Flagsmith is essential
 
@@ -48,6 +54,9 @@ The engine fails closed unless the configured key resolves to an environment nam
 - Real Flagsmith OSS Management API and Flags API integration
 - Exact Sandbox/project verification before every mutation
 - Explicit human approval bound to flags, profile, planned count, and verified target
+- Short-lived, one-use approval challenges that reject stale and replayed requests
+- Official Flagsmith CLI pre-run discovery and post-run restoration verification
+- Reusable release-safety CLI and repository Agent Skill
 - Dynamic standard Boolean feature discovery
 - Exhaustive, deterministic testing for 1-6 selected flags
 - Server-owned, typed application test profiles
@@ -118,6 +127,72 @@ See [docs/architecture.md](docs/architecture.md) for the execution sequence and 
 | Tests | Pytest, Node.js test runner |
 | Dashboard | React 19, TypeScript, Vite, Material UI |
 | Reports | In-memory typed records and JSON export |
+
+## Official Flagsmith CLI
+
+M14 was verified with the official Windows x64 Flagsmith CLI `v2.0.0`. The release archive is 5,783,953 bytes and is installed by Flagsmith's documented PowerShell installer, which downloads the official checksum list and verifies SHA-256 before extracting.
+
+```powershell
+irm https://raw.githubusercontent.com/Flagsmith/flagsmith-cli/main/install.ps1 | iex
+flagsmith --version
+```
+
+For self-hosted use, the release client derives the supported host-scoped Admin API environment variable and CLI URLs in its child process from the existing ignored `.env`. It never prints a credential, passes one as a command argument, writes `flagsmith.json`, or changes `.env`. You can point to a non-PATH installation without exposing a secret:
+
+```powershell
+$env:FLAGSMITH_CLI_PATH = 'C:\tools\flagsmith.exe'
+```
+
+The verified read-only command family is `project list`, `environment list/get`, `flag list`, and `evaluate`, using documented `--jq` filters. CLI mutation commands are deliberately not used.
+
+## Release-safety client
+
+Create a read-only plan (this intentionally exits 3 because no release decision exists yet):
+
+```powershell
+.venv\Scripts\python.exe -m flagshield_client plan --profile checkout --flag smart_discount --flag express_delivery --require-off checkout_v2
+```
+
+Run only in a human-controlled interactive terminal:
+
+```powershell
+.venv\Scripts\python.exe -m flagshield_client run --profile checkout --flag smart_discount --flag express_delivery --require-off checkout_v2 --export artifacts\flagshield-safe.json
+```
+
+The client discovers through the official CLI, cross-checks the FlagShield API, displays the exact plan, accepts only a personally entered `APPROVE`, submits the scoped challenge, polls within a deadline, exports JSON, and compares the complete pre/post CLI state map.
+
+| Exit | Meaning |
+| ---: | --- |
+| `0` | PASS with backend and CLI restoration verified |
+| `1` | BLOCK with backend and CLI restoration verified |
+| `2` | INCONCLUSIVE, operational error, timeout, or restoration mismatch |
+| `3` | Plan only, cancellation, or approval unavailable |
+
+Any client or agent failure is non-success. Errors are sanitized and never include CLI credentials or authorization headers.
+
+### Agent Skill installation and invocation
+
+Codex discovers repository skills from `.agents/skills` while working in this repository. Start a new Codex session after checkout if the skill does not appear, then invoke it explicitly:
+
+```text
+$flagshield-release-safety Check whether checkout_v2 and smart_discount are safe to release using the checkout profile.
+```
+
+The skill is portable: it contains no personal filesystem path, project identifier, environment identifier, or fixed demo flag selection.
+
+### Compact-output measurement
+
+Run `.venv\Scripts\python.exe -m flagshield_client measure`. Against the three-flag local Sandbox, the equivalent official `flag list` read produced 851 unfiltered bytes and 188 filtered bytes, a 77.91% output-byte reduction. The measurement counts UTF-8 bytes captured from the same CLI/version/target; it is not a measured token-savings claim.
+
+An ephemeral Codex `0.144.5` plan-only demonstration loaded `$flagshield-release-safety`, ran official-CLI discovery, produced the exact four-configuration safe plan, stopped without approval, and reported 6,145 tokens for the complete agent session. A separate post-run skill invocation inspected the exported report, independently verified restoration with the official CLI, and reported 41,146 tokens. These are actual per-session telemetry values, not a filtered-versus-unfiltered comparison and not evidence of token savings; no token-savings estimate is claimed.
+
+### Verified release-client scenarios
+
+The approved safe scenario selected `smart_discount` and `express_delivery`, required `checkout_v2` to remain off, and executed all four planned configurations. All four passed (eight of eight assertions) in 36.444 seconds, the recommendation was **PASS**, backend restoration was verified, and the official CLI independently confirmed that the complete three-flag state map returned to all-off. The JSON artifact is `artifacts/flagshield-safe.json` when generated locally; `artifacts/` is intentionally ignored.
+
+The final approved BLOCK scenario kept one Agent Skill workflow active while the developer launched the interactive client and personally entered `APPROVE`. Run `b63c120547ec4cefad1f4223159ea4ef` executed all eight configurations in 65.945 seconds: six passed, two failed application assertions, none errored, and the recommendation was **BLOCK**. Both failures occurred with `checkout_v2=ON` and `smart_discount=ON`; the payable totals were 800 instead of 900 with standard delivery and 900 instead of 1000 with express delivery. Backend restoration was verified, and the official CLI independently confirmed that `checkout_v2`, `smart_discount`, and `express_delivery` all returned to OFF in Project 1, Sandbox 3. The ignored local export is `artifacts/flagshield-unsafe.json` with SHA-256 `41343090703B35427CE223F4C15333D1876CC3882B1CA1C5D71ECD85D5A9E797`.
+
+For a concise demo recording, capture one continuous terminal session: invoke the Agent Skill for read-only discovery and a plan; show that it stops for a human decision; run the displayed client command in a human-controlled terminal; personally type `APPROVE`; show the configuration count, measured duration, recommendation, export path, backend restoration result, and official-CLI pre/post comparison. Keep `.env`, command history containing credentials, and all credential-bearing process environments out of frame. A BLOCK demo should also show the two assertion failures and the ranked `checkout_v2=ON` plus `smart_discount=ON` interaction; it must finish by showing restoration, not by leaving the flags in a test configuration.
 
 ## Prerequisites
 
@@ -326,19 +401,14 @@ See [docs/custom-profiles.md](docs/custom-profiles.md) for a practical profile e
 | `GET` | `/health` | Backend process health |
 | `GET` | `/api/flagsmith/status` | Verify configured project and Sandbox identity |
 | `GET` | `/api/flagsmith/flags` | Return normalized evaluated standard Boolean flags |
-| `POST` | `/api/tests/run` | Start one run; requires profile, 1-6 unique flags, and an exact explicit approval acknowledgement |
+| `POST` | `/api/tests/approval` | Create a five-minute, one-use challenge for an exact server-verified plan |
+| `POST` | `/api/tests/run` | Consume the matching challenge and start one approved run |
 | `GET` | `/api/tests/runs/{run_id}` | Poll run status, counts, evidence, and restoration |
 | `GET` | `/api/reports` | List in-memory report summaries, newest first |
 | `GET` | `/api/reports/{run_id}` | Retrieve a complete risk report |
 | `GET` | `/api/reports/{run_id}/export` | Download the report as JSON |
 
-The dashboard is the recommended way to submit an approved analysis. Direct API callers must first read `/api/flagsmith/status`, present the same scope to the developer, and submit an acknowledgement whose `scope` exactly matches the request and current verified target. For example, when the status endpoint reports environment ID `7` and project ID `1`:
-
-```cmd
-curl -X POST http://127.0.0.1:8080/api/tests/run -H "Content-Type: application/json" -d "{\"profile\":\"checkout\",\"flags\":[\"checkout_v2\",\"smart_discount\",\"express_delivery\"],\"approval\":{\"acknowledged\":true,\"scope\":{\"profile\":\"checkout\",\"selected_flags\":[\"checkout_v2\",\"smart_discount\",\"express_delivery\"],\"planned_configuration_count\":8,\"target\":{\"environment_id\":7,\"environment_name\":\"Sandbox\",\"project_id\":1}}}}"
-```
-
-A second active run receives HTTP 409. Unknown run/report IDs receive HTTP 404. Missing, invalid, or mismatched approval and invalid profile or flag selections receive HTTP 422. The acknowledgement is execution-scope evidence; it is not authentication or proof of identity.
+The dashboard and release-safety client are the supported approval clients. They request a server-verified plan, show it to the developer, and return its challenge plus an exact acknowledgement only after approval. A challenge expires after five minutes and is consumed once; cancellation creates no run. A second active run receives HTTP 409. Unknown run/report IDs receive HTTP 404. Missing, invalid, expired, replayed, or mismatched approval and invalid profile or flag selections receive HTTP 422. The acknowledgement is execution-scope evidence; it is not authentication or proof of identity.
 
 ## Tests
 
@@ -352,7 +422,7 @@ npm test
 npm run build
 ```
 
-The verified baseline is 84 Python tests passed with four opt-in live tests skipped, plus six frontend tests, successful TypeScript validation, and a successful production build.
+The M15 normal suite is 111 Python tests passed with four opt-in live tests skipped, plus eight frontend tests, successful TypeScript validation, and a successful production build.
 
 ### Explicit live integration tests
 
@@ -386,7 +456,7 @@ set RUN_FLAGSHIELD_ENGINE_INTEGRATION=1
 .venv\Scripts\python.exe -m pytest backend\tests\integration\test_engine_live.py -q -s
 ```
 
-Together, the normal and four live suites produced 88 passing Python tests during final verification.
+The four live suites remain opt-in because they use real local services and, except for the read-only connection suite, temporarily mutate the verified Sandbox. Run them only with the explicit approvals described above.
 
 ## Security and operational constraints
 
@@ -394,6 +464,7 @@ Together, the normal and four live suites produced 88 passing Python tests durin
 - **Least privilege:** the Management API token needs read access plus feature-state update permission only for the intended local project/Sandbox.
 - **Local secrets:** credentials live only in ignored `.env`; they are never sent to the browser.
 - **One backend worker:** run Uvicorn with `--workers 1`. The run registry and lock are process-local.
+- **One-use approval:** challenges are process-local, expire after five minutes, and cannot be replayed after acceptance.
 - **Loopback binding:** backend, demo, and frontend startup commands bind to `127.0.0.1`.
 - **No public mutation API:** only the internal guarded engine can update feature states.
 - **Trusted targets:** application profiles are server-owned; users cannot submit arbitrary URLs or assertions through the API.
@@ -405,6 +476,7 @@ Together, the normal and four live suites produced 88 passing Python tests durin
 - The process-local lock cannot coordinate multiple backend workers, other FlagShield processes, or external writers.
 - An abrupt process/host termination can prevent cleanup from completing; independently inspect Sandbox after such an event.
 - Reports are in memory and disappear when the backend restarts.
+- Approval challenges are in memory and disappear when the backend restarts; a fresh plan is then required.
 - At most six flags can be selected (64 configurations).
 - Interaction analysis considers single flags and pairs only.
 - Ranked interactions are observed associations, not proof of causation.

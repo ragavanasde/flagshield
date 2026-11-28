@@ -246,7 +246,7 @@ def test_report_api_listing_detail_export_pending_and_unknown() -> None:
         with TestClient(app) as client:
             started = client.post(
                 "/api/tests/run",
-                json=approved_request(["checkout_v2"]),
+                json=approved_request(client, ["checkout_v2"]),
             )
             assert started.status_code == 202
             run_id = started.json()["run_id"]
@@ -296,7 +296,7 @@ def test_unfinished_run_report_is_pending() -> None:
         with TestClient(app) as client:
             started = client.post(
                 "/api/tests/run",
-                json=approved_request(["checkout_v2"]),
+                json=approved_request(client, ["checkout_v2"]),
             )
             run_id = started.json()["run_id"]
             report = client.get(f"/api/reports/{run_id}")

@@ -10,6 +10,7 @@ FlagShield is four cooperating local services with explicit trust boundaries. It
 | FlagShield backend | `127.0.0.1:8080` | Verify Sandbox, orchestrate combinations, assert responses, restore, report | Management API key and Sandbox environment key |
 | Checkout demo | `127.0.0.1:8082` | Evaluate current flags and return checkout behavior | Sandbox environment key only |
 | Flagsmith OSS | `127.0.0.1:8000` by default | Project features, environment states, evaluated flags | Owns both key types |
+| Release-safety client | Local terminal | Official-CLI discovery, exact planning, human approval, polling, export, independent restoration check | Reads existing local configuration only in child processes |
 
 The frontend proxies `/api`, `/health`, `/docs`, and `/openapi.json` to the backend during Vite development. It never calls Flagsmith directly.
 
@@ -38,10 +39,13 @@ sequenceDiagram
     participant FS as Flagsmith Sandbox
     participant APP as Demo application
 
+    UI->>API: POST /api/tests/approval with profile + flags
+    API->>FS: Verify exact Sandbox identity
+    API-->>UI: Five-minute one-use challenge + server-owned scope
     UI->>UI: Present exact scope and require explicit approval
-    UI->>API: POST /api/tests/run + acknowledgement
+    UI->>API: POST /api/tests/run + challenge + acknowledgement
     API->>FS: Verify approved environment identity
-    API->>API: Validate exact scope, profile, 1-6 unique flags, exclusivity
+    API->>API: Validate exact scope, expiry, one-use state, profile, flags, exclusivity
     API-->>UI: 202 + run_id
     API->>FS: Verify environment name/project and recheck approved identity
     API->>FS: Capture feature-state snapshot
@@ -85,7 +89,7 @@ The internal client sends only environment-specific feature-state `PATCH` reques
 
 There is no public general-purpose mutation endpoint. The engine writes through `sandbox_execution_session`, which owns the snapshot, process-local guard, and restoration path.
 
-The run endpoint requires an explicit acknowledgement bound to the exact profile, ordered flag selection, planned configuration count, environment ID/name, and project ID. This record is evidence of the accepted execution scope, not authentication or proof of a person's identity.
+The planning endpoint issues a random, process-local challenge that expires after five minutes. The run endpoint requires an explicit acknowledgement bound to that one-use challenge and the exact profile, ordered flag selection, planned configuration count, environment ID/name, and project ID. This prevents stale acceptance and request replay within the running process. The record is evidence of the accepted execution scope, not authentication or proof of a person's identity.
 
 ### Trusted application targets
 
@@ -111,6 +115,8 @@ Profiles are Python objects registered on the server. API callers choose a regis
 ## State and reporting
 
 `RunRegistry` stores at most 50 mutable run records in process memory and permits one active run per backend process. Polling and report endpoints read those records; JSON export serializes the same report model used by the dashboard.
+
+The optional release-safety client performs read-only official Flagsmith CLI discovery before planning, then repeats it after a terminal run. A successful PASS or BLOCK exit requires the complete CLI pre/post state map to match as well as backend restoration evidence. The official CLI never performs FlagShield's mutations.
 
 Recommendation precedence is safety-oriented:
 

@@ -45,6 +45,14 @@ export interface ApprovalScope {
 
 export interface ApprovalAcknowledgement {
   acknowledged: true
+  challenge_id: string
+  scope: ApprovalScope
+}
+
+export interface ApprovalChallenge {
+  challenge_id: string
+  issued_at: string
+  expires_at: string
   scope: ApprovalScope
 }
 

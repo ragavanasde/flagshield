@@ -1,0 +1,4 @@
+interface:
+  display_name: "FlagShield Release Safety"
+  short_description: "Human-approved feature flag release safety checks"
+  default_prompt: "Use $flagshield-release-safety to check selected feature flags with FlagShield and the official Flagsmith CLI."

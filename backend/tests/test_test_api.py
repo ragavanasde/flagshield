@@ -26,7 +26,7 @@ def test_run_api_returns_id_and_supports_polling() -> None:
         with TestClient(app) as client:
             response = client.post(
                 "/api/tests/run",
-                json=approved_request(["checkout_v2"]),
+                json=approved_request(client, ["checkout_v2"]),
             )
             assert response.status_code == 202
             run_id = response.json()["run_id"]
@@ -50,14 +50,16 @@ def test_run_api_returns_409_while_an_execution_is_active() -> None:
     app.dependency_overrides[flagsmith_client_dependency] = StubApprovalClient
     try:
         with TestClient(app) as client:
+            first_request = approved_request(client, ["checkout_v2"])
+            second_request = approved_request(client, ["smart_discount"])
             first = client.post(
                 "/api/tests/run",
-                json=approved_request(["checkout_v2"]),
+                json=first_request,
             )
             assert first.status_code == 202
             second = client.post(
                 "/api/tests/run",
-                json=approved_request(["smart_discount"]),
+                json=second_request,
             )
             assert second.status_code == 409
             client.portal.call(registry.shutdown)
@@ -72,13 +74,13 @@ def test_run_api_rejects_unknown_profiles_and_duplicate_flags() -> None:
     try:
         with TestClient(app) as client:
             unknown = client.post(
-                "/api/tests/run",
-                json=approved_request(["checkout_v2"], profile="unknown"),
+                "/api/tests/approval",
+                json={"profile": "unknown", "flags": ["checkout_v2"]},
             )
             assert unknown.status_code == 422
             duplicate = client.post(
-                "/api/tests/run",
-                json=approved_request(["checkout_v2", "checkout_v2"]),
+                "/api/tests/approval",
+                json={"profile": "checkout", "flags": ["checkout_v2", "checkout_v2"]},
             )
             assert duplicate.status_code == 422
     finally:
@@ -109,14 +111,61 @@ def test_run_api_rejects_missing_approval_without_starting_execution() -> None:
         app.dependency_overrides.clear()
 
 
+def test_cancelled_approval_plan_does_not_create_or_start_a_run() -> None:
+    execution_started = False
+
+    async def executor(run, _profile):
+        nonlocal execution_started
+        execution_started = True
+        return run
+
+    registry = RunRegistry(executor=executor)
+    app.dependency_overrides[run_registry_dependency] = lambda: registry
+    app.dependency_overrides[flagsmith_client_dependency] = StubApprovalClient
+    try:
+        with TestClient(app) as client:
+            plan = client.post(
+                "/api/tests/approval",
+                json={"profile": "checkout", "flags": ["checkout_v2"]},
+            )
+            assert plan.status_code == 200
+            assert plan.json()["scope"]["target"]["environment_name"] == "Sandbox"
+            assert registry.list_runs() == ()
+            assert execution_started is False
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_run_api_rejects_replayed_approval() -> None:
+    async def executor(run, _profile):
+        run.status = "passed"
+        return run
+
+    registry = RunRegistry(executor=executor)
+    app.dependency_overrides[run_registry_dependency] = lambda: registry
+    app.dependency_overrides[flagsmith_client_dependency] = StubApprovalClient
+    try:
+        with TestClient(app) as client:
+            request = approved_request(client, ["checkout_v2"])
+            first = client.post("/api/tests/run", json=request)
+            assert first.status_code == 202
+            client.portal.call(asyncio.sleep, 0.01)
+            replay = client.post("/api/tests/run", json=request)
+            assert replay.status_code == 422
+            assert "already been used" in replay.json()["detail"]
+            assert len(registry.list_runs()) == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_run_api_rejects_unacknowledged_approval_without_starting_execution() -> None:
     registry = RunRegistry()
     app.dependency_overrides[run_registry_dependency] = lambda: registry
     app.dependency_overrides[flagsmith_client_dependency] = StubApprovalClient
-    request = approved_request(["checkout_v2"])
-    request["approval"]["acknowledged"] = False  # type: ignore[index]
     try:
         with TestClient(app) as client:
+            request = approved_request(client, ["checkout_v2"])
+            request["approval"]["acknowledged"] = False  # type: ignore[index]
             response = client.post("/api/tests/run", json=request)
             assert response.status_code == 422
             assert registry.list_runs() == ()
@@ -141,14 +190,14 @@ def test_run_api_rejects_mismatched_approval_scope(
     registry = RunRegistry()
     app.dependency_overrides[run_registry_dependency] = lambda: registry
     app.dependency_overrides[flagsmith_client_dependency] = StubApprovalClient
-    request = deepcopy(approved_request(["checkout_v2"]))
-    scope = request["approval"]["scope"]  # type: ignore[index]
-    if len(path) == 1:
-        scope[path[0]] = value  # type: ignore[index]
-    else:
-        scope[path[0]][path[1]] = value  # type: ignore[index]
     try:
         with TestClient(app) as client:
+            request = deepcopy(approved_request(client, ["checkout_v2"]))
+            scope = request["approval"]["scope"]  # type: ignore[index]
+            if len(path) == 1:
+                scope[path[0]] = value  # type: ignore[index]
+            else:
+                scope[path[0]][path[1]] = value  # type: ignore[index]
             response = client.post("/api/tests/run", json=request)
             assert response.status_code == 422
             assert "does not match" in response.json()["detail"]
